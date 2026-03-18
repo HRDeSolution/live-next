@@ -25,14 +25,12 @@ import {
   REJECT_PARTICIPANT,
   RAISE_HAND,
   LOWER_HAND,
+  FORCE_MUTE,
+  FORCE_CAMERA_OFF,
   TRANSFER_HOST,
   REMOVE_PARTICIPANT,
   HOST_LOWER_HAND,
 } from '../apollo/livestream/mutations';
-import {
-  START_RECORDING,
-  STOP_RECORDING,
-} from '../graphql/live-room-mutations';
 import ParticipantView from './ParticipantView';
 import ChatView from './ChatView';
 import WebSocketChatView from './WebSocketChatView';
@@ -49,6 +47,8 @@ import { useLiveKit } from '../hooks/useLiveKit';
 import { WhiteboardComponent } from './whiteboard';
 import { useWhiteboard } from '../hooks/whiteboard';
 import { apolloClient } from '../apollo/client';
+import { getParticipantBackendId, getParticipantUserId, matchesParticipantIdentity } from '../lib/participant-identity';
+import { useModerationSocketEvents } from '../hooks/useModerationSocketEvents';
 
 // Additional mutations for leave functionality
 const FORCE_LEAVE_MEETING = gql`
@@ -164,17 +164,8 @@ const ProfessionalLiveStreamRoom: React.FC<ProfessionalLiveStreamRoomProps> = me
   // Throttling for participant list updates
   const lastUpdateRef = useRef(0);
   
-  // ✅ ID NORMALIZATION HELPER: Handle different ID field patterns
-  const getParticipantIdentity = (participant: any): string | null => {
-    return participant?.user?._id || participant?.userId || participant?.identity || participant?._id || null;
-  };
-  
   const matchesParticipantId = (participant: any, targetId: string): boolean => {
-    const identity = getParticipantIdentity(participant);
-    const participantId = participant?._id;
-    const userId = participant?.userId;
-    
-    return identity === targetId || participantId === targetId || userId === targetId || participant?.user?._id === targetId;
+    return matchesParticipantIdentity(participant, targetId);
   };
   
   // Video player mode states
@@ -936,6 +927,8 @@ const handleWhiteboardToggle = useCallback(() => {
   const [raiseHand] = useMutation(RAISE_HAND);
   const [lowerHand] = useMutation(LOWER_HAND);
   const [hostLowerHand] = useMutation(HOST_LOWER_HAND);
+  const [forceMuteMutation] = useMutation(FORCE_MUTE);
+  const [forceCameraOffMutation] = useMutation(FORCE_CAMERA_OFF);
   const [transferHost] = useMutation(TRANSFER_HOST);
   const [removeParticipant] = useMutation(REMOVE_PARTICIPANT);
   
@@ -1035,6 +1028,33 @@ const handleWhiteboardToggle = useCallback(() => {
     // Hand raise events are handled through participants data changes
   });
 
+  useModerationSocketEvents({
+    socket,
+    wsConnected,
+    currentUser,
+    liveKitService,
+    setMicEnabled,
+    setCameraEnabled,
+    setParticipants,
+    setIsHostState,
+    matchesParticipantId,
+    onKicked: () => {
+      window.location.href = '/member';
+    },
+    onHostTransfer: () => {
+      Swal.fire({
+        icon: 'success',
+        title: '호스트 권한 이전',
+        text: '이제 이 회의의 호스트입니다.',
+        confirmButtonText: '확인',
+        confirmButtonColor: '#28a745'
+      });
+    },
+    onAuthError: () => {
+      window.location.href = REDIRECT_URL;
+    }
+  });
+
   // Note: Meeting room joining is now handled automatically by the new presence system
   // when the WebSocket connects via JOIN_MEETING and HEARTBEAT events
 
@@ -1082,7 +1102,6 @@ const handleWhiteboardToggle = useCallback(() => {
         // Check if it's the current user or if it affects the meeting
         if (data.userId === currentUser?.id || data.userId === currentUser?._id) {
           setIsNetworkDisconnected(true);
-          console.log('[Network] User disconnected, showing network issue overlay');
         }
       });
 
@@ -1090,19 +1109,16 @@ const handleWhiteboardToggle = useCallback(() => {
         // Check if it's the current user
         if (data.userId === currentUser?.id || data.userId === currentUser?._id) {
           setIsNetworkDisconnected(false);
-          console.log('[Network] User reconnected, hiding network issue overlay');
         }
       });
 
       // ✅ FIX: Also check socket connection status
       const handleSocketDisconnect = () => {
         setIsNetworkDisconnected(true);
-        console.log('[Network] Socket disconnected, showing network issue overlay');
       };
 
       const handleSocketConnect = () => {
         setIsNetworkDisconnected(false);
-        console.log('[Network] Socket connected, hiding network issue overlay');
       };
 
       socket.on('disconnect', handleSocketDisconnect);
@@ -1148,7 +1164,8 @@ const handleWhiteboardToggle = useCallback(() => {
   useEffect(() => {
     if (!socket) return;
 
-    const handleHandRaised = (data: {userId:string; displayName:string; raisedAt:Date}) => {
+    const handleHandRaised = (data: {userId?:string; targetUserId?: string; participantId?: string; displayName:string; raisedAt:Date}) => {
+      const raisedId = data.targetUserId || data.userId || data.participantId || '';
       // toast - centered at top of screen
       try {
         const toast = document.createElement('div');
@@ -1166,7 +1183,7 @@ const handleWhiteboardToggle = useCallback(() => {
 
       // reflect in participants state so thumbnails/MainStage get isHandRaised=true
       setParticipants(prev =>
-        prev.map(p => matchesParticipantId(p, data.userId) ? { ...p, isHandRaised: true, hasHandRaised: true, handRaisedAt: data.raisedAt || new Date().toISOString() } : p)
+        prev.map(p => (raisedId && matchesParticipantId(p, raisedId)) ? { ...p, isHandRaised: true, hasHandRaised: true, handRaisedAt: data.raisedAt || new Date().toISOString() } : p)
       );
 
       // ✅ CRITICAL FIX: Immediately update queue with hand raise status for proper sorting
@@ -1174,14 +1191,14 @@ const handleWhiteboardToggle = useCallback(() => {
       
       const queueParticipant = queueState.participants.find(p => {
         const matches = 
-          p._id === data.userId || 
-          p.userId === data.userId || 
-          p.user?._id === data.userId ||
-          (p as any).backendId === data.userId ||
-          p.identity === data.userId ||
+          p._id === raisedId || 
+          p.userId === raisedId || 
+          p.user?._id === raisedId ||
+          (p as any).backendId === raisedId ||
+          p.identity === raisedId ||
           // Also check memoizedParticipants for additional ID matching
           memoizedParticipants.some(mp => 
-            (mp._id === data.userId || (mp as any).backendId === data.userId) &&
+            (mp._id === raisedId || (mp as any).backendId === raisedId) &&
             (mp._id === p._id || mp.user?._id === p._id || (mp as any).backendId === p._id)
           );
         return matches;
@@ -1198,7 +1215,9 @@ const handleWhiteboardToggle = useCallback(() => {
       }
 
       // tiny notice list if you want to render somewhere
-      setRaisedHandNotices(prev => [{id:data.userId, name:data.displayName, at:Date.now()}, ...prev].slice(0,5));
+      if (raisedId) {
+        setRaisedHandNotices(prev => [{id: raisedId, name:data.displayName, at:Date.now()}, ...prev].slice(0,5));
+      }
     };
 
     // 🔔 Play chime sound for host
@@ -1212,22 +1231,23 @@ const handleWhiteboardToggle = useCallback(() => {
       }
     };
 
-    const handleHandLowered = (data: {userId:string; displayName:string}) => {
+    const handleHandLowered = (data: {userId?:string; targetUserId?: string; participantId?: string; displayName:string}) => {
+      const loweredId = data.targetUserId || data.userId || data.participantId || '';
       // Update participant state so thumbnails/MainStage get isHandRaised=false
       setParticipants(prev =>
-        prev.map(p => matchesParticipantId(p, data.userId) ? { ...p, isHandRaised: false, hasHandRaised: false } : p)
+        prev.map(p => (loweredId && matchesParticipantId(p, loweredId)) ? { ...p, isHandRaised: false, hasHandRaised: false } : p)
       );
 
       // ✅ CRITICAL FIX: Immediately update queue with hand lower status for proper sorting
       const queueParticipant = queueState.participants.find(p => 
-        p._id === data.userId || 
-        p.userId === data.userId || 
-        p.user?._id === data.userId ||
-        (p as any).backendId === data.userId ||
-        p.identity === data.userId ||
+        p._id === loweredId || 
+        p.userId === loweredId || 
+        p.user?._id === loweredId ||
+        (p as any).backendId === loweredId ||
+        p.identity === loweredId ||
         // Also check memoizedParticipants for additional ID matching
         memoizedParticipants.some(mp => 
-          (mp._id === data.userId || (mp as any).backendId === data.userId) &&
+          (mp._id === loweredId || (mp as any).backendId === loweredId) &&
           (mp._id === p._id || mp.user?._id === p._id || (mp as any).backendId === p._id)
         )
       );
@@ -1242,25 +1262,26 @@ const handleWhiteboardToggle = useCallback(() => {
       }
 
       // Remove from notices
-      setRaisedHandNotices(prev => prev.filter(n => n.id !== data.userId));
+      setRaisedHandNotices(prev => prev.filter(n => n.id !== loweredId));
     };
 
-    const handleHandLoweredByHost = (data: {userId:string; displayName:string; hostId?:string}) => {
+    const handleHandLoweredByHost = (data: {userId?:string; targetUserId?: string; participantId?: string; displayName:string; hostId?:string}) => {
+      const loweredId = data.targetUserId || data.userId || data.participantId || '';
       // Update participant state so thumbnails/MainStage get isHandRaised=false
       setParticipants(prev =>
-        prev.map(p => matchesParticipantId(p, data.userId) ? { ...p, isHandRaised: false, hasHandRaised: false } : p)
+        prev.map(p => (loweredId && matchesParticipantId(p, loweredId)) ? { ...p, isHandRaised: false, hasHandRaised: false } : p)
       );
 
       // ✅ CRITICAL FIX: Immediately update queue with hand lower status for proper sorting
       const queueParticipant = queueState.participants.find(p => 
-        p._id === data.userId || 
-        p.userId === data.userId || 
-        p.user?._id === data.userId ||
-        (p as any).backendId === data.userId ||
-        p.identity === data.userId ||
+        p._id === loweredId || 
+        p.userId === loweredId || 
+        p.user?._id === loweredId ||
+        (p as any).backendId === loweredId ||
+        p.identity === loweredId ||
         // Also check memoizedParticipants for additional ID matching
         memoizedParticipants.some(mp => 
-          (mp._id === data.userId || (mp as any).backendId === data.userId) &&
+          (mp._id === loweredId || (mp as any).backendId === loweredId) &&
           (mp._id === p._id || mp.user?._id === p._id || (mp as any).backendId === p._id)
         )
       );
@@ -1275,7 +1296,7 @@ const handleWhiteboardToggle = useCallback(() => {
       }
 
       // Remove from notices
-      setRaisedHandNotices(prev => prev.filter(n => n.id !== data.userId));
+      setRaisedHandNotices(prev => prev.filter(n => n.id !== loweredId));
     };
 
     socket.on('HAND_RAISED', (data) => {
@@ -1334,74 +1355,14 @@ const handleWhiteboardToggle = useCallback(() => {
 
       socket.on('RECORDING_ANNOUNCEMENT', handleRecordingAnnouncement);
       socket.on('TEST_BROADCAST', handleTestBroadcast);
-      
-      // 🚨 Handle being kicked from meeting
-      const handleKicked = async (data: any) => {
-        // Don't check currentUser or userId - if we receive KICKED, we're being kicked
-        
-        // Disconnect from LiveKit if connected (don't await)
-        if (liveKitDisconnect) {
-          liveKitDisconnect().catch(() => {});
-        }
-        
-        // Immediate redirect without waiting
-        window.location.href = '/member';
-      };
-
-      // ✅ Handle host transfer event
-      const handleHostTransfer = async (data: any) => {
-        if (!currentUser) return;
-        const transferredUserId = currentUser._id || currentUser.id;
-        if (data.userId === transferredUserId && data.token) {
-          Swal.fire({
-            icon: 'success',
-            title: '호스트 권한 이전',
-            text: '이제 이 회의의 호스트입니다.',
-            confirmButtonText: '확인',
-            confirmButtonColor: '#28a745'
-          });
-          
-          // ✅ Store the new token for future reconnections
-          if (data.token) {
-            // Note: Token is already in place on the server, we just need to ensure
-            // our local state reflects the new permissions. LiveKit permissions are
-            // server-side, so the new token will be used on next connection.
-          }
-          
-          // Update host state
-          setIsHostState(true);
-          
-        }
-      };
-
-      socket.on('KICKED', handleKicked);
-      socket.on('host-transfer', handleHostTransfer); // ✅ Listen for host transfer
-      
-      // Handle WebSocket ERROR events (authentication failures, etc.)
-      const handleSocketError = (error: any) => {
-        if (error && (
-          error.message?.includes('UNAUTHENTICATED') ||
-          error.message?.includes('No authentication token') ||
-          error.message?.includes('Invalid authentication token') ||
-          error.message?.includes('Connection failed') ||
-          error.message?.includes('User not found')
-        )) {
-          window.location.href = REDIRECT_URL;
-        }
-      };
-      
-      socket.on('ERROR', handleSocketError);
 
       return () => {
         socket.off('RECORDING_ANNOUNCEMENT', handleRecordingAnnouncement);
         socket.off('TEST_BROADCAST', handleTestBroadcast);
-        socket.off('KICKED', handleKicked);
-        socket.off('host-transfer', handleHostTransfer); // ✅ Clean up host transfer listener
-        socket.off('ERROR', handleSocketError);
       };
     } else {
     }
-  }, [socket, wsConnected, currentUser, liveKitDisconnect]);
+  }, [socket, wsConnected]);
 
   // Initialize meeting ID and authentication
   useEffect(() => {
@@ -1522,7 +1483,6 @@ const handleWhiteboardToggle = useCallback(() => {
         .then(() => {
           const end = typeof performance !== 'undefined' ? performance.now() : Date.now();
           if (typeof console !== 'undefined') {
-            console.info(`[LiveKit] Connection established in ${(end - connectStart).toFixed(0)}ms`);
           }
         })
         .catch(error => {
@@ -2281,7 +2241,6 @@ const handleWhiteboardToggle = useCallback(() => {
       // ✅ CRITICAL FIX: Stop recording if active before redirecting
       const stopRecordingAndWait = async () => {
         if (isRecording && stopRecordingRef.current) {
-          console.log('[Meeting] Meeting ended, stopping recording...');
           stopRecordingRef.current();
           
           // Wait a bit for upload to start
@@ -2538,7 +2497,6 @@ const handleWhiteboardToggle = useCallback(() => {
         }
 
         // Stop recording first
-        console.log('[Meeting] Stopping recording before ending meeting...');
         stopRecordingRef.current();
         
         // Wait for recording to stop and upload to start
@@ -2636,7 +2594,6 @@ const handleWhiteboardToggle = useCallback(() => {
         }
 
         // Stop recording first
-        console.log('[Meeting] Stopping recording before leaving meeting...');
         stopRecordingRef.current();
         
         // Wait a bit for upload to start
@@ -3257,7 +3214,6 @@ const handleWhiteboardToggle = useCallback(() => {
   // ✅ Callback to track recording upload status
   const handleRecordingUploadStatusChange = (isUploading: boolean) => {
     setIsRecordingUploading(isUploading);
-    console.log(`[Recording] Upload status changed: ${isUploading ? 'Uploading...' : 'Upload complete/failed'}`);
   };
 
   // handleRecordingToggle - Disabled for client-side recording
@@ -3340,16 +3296,15 @@ const handleWhiteboardToggle = useCallback(() => {
       });
       
       if ((result.data as any)?.removeParticipant?.success) {
-        // Emit KICKED event to notify the removed participant
+        // Notify signaling server to relay kick event to target socket when possible.
         const removedParticipant = (result.data as any)?.removeParticipant?.removedParticipant;
         
-        if (removedParticipant?.userId && socket) {
-          socket.emit('KICKED', {
-            userId: String(removedParticipant.userId),
-            meetingId: removedParticipant.meetingId,
+        if (removedParticipant?.userId && socket && currentUser?.systemRole === 'ADMIN') {
+          socket.emit('KICK_USER', {
+            roomName: String(removedParticipant.meetingId),
+            targetUserId: String(removedParticipant.userId),
             reason: 'Removed by host'
           });
-        } else {
         }
       } else {
         throw new Error((result.data as any)?.removeParticipant?.message || 'Unknown error');
@@ -3405,7 +3360,7 @@ const handleWhiteboardToggle = useCallback(() => {
     handleKickParticipant(targetId);
   }, [handleKickParticipant]);
 
-  const handleHostLowerHand = async (participantId: string) => {
+  const handleHostLowerHand = async (targetUserId: string) => {
     try {
       if (!socket || !wsConnected) {
         Swal.fire({
@@ -3419,7 +3374,7 @@ const handleWhiteboardToggle = useCallback(() => {
       
       socket.emit('HOST_LOWER_HAND', {
         meetingId: actualMeetingId,
-        participantId,
+        targetUserId,
         reason: 'Lowered by host'
       });
 
@@ -3432,6 +3387,55 @@ const handleWhiteboardToggle = useCallback(() => {
       });
     }
   };
+
+  const handleForceMuteParticipant = useCallback(async (participantId: string) => {
+    try {
+      const result = await forceMuteMutation({
+        variables: {
+          input: {
+            meetingId: actualMeetingId,
+            participantId,
+            track: 'MIC',
+            reason: 'Muted by host',
+          },
+        },
+      });
+
+      if (!(result.data as any)?.forceMute?.success) {
+        throw new Error((result.data as any)?.forceMute?.message || 'Failed to force mute participant');
+      }
+    } catch (error: any) {
+      Swal.fire({
+        icon: 'error',
+        title: '오류',
+        text: error?.message || '참가자 마이크 제어에 실패했습니다.',
+      });
+    }
+  }, [actualMeetingId, forceMuteMutation]);
+
+  const handleForceCameraOffParticipant = useCallback(async (participantId: string) => {
+    try {
+      const result = await forceCameraOffMutation({
+        variables: {
+          input: {
+            meetingId: actualMeetingId,
+            participantId,
+            reason: 'Camera disabled by host',
+          },
+        },
+      });
+
+      if (!(result.data as any)?.forceCameraOff?.success) {
+        throw new Error((result.data as any)?.forceCameraOff?.message || 'Failed to force camera off participant');
+      }
+    } catch (error: any) {
+      Swal.fire({
+        icon: 'error',
+        title: '오류',
+        text: error?.message || '참가자 카메라 제어에 실패했습니다.',
+      });
+    }
+  }, [actualMeetingId, forceCameraOffMutation]);
 
   // Ensure non-hosts default to chat tab and cannot access participants tab
   useEffect(() => {
@@ -4575,7 +4579,8 @@ const handleWhiteboardToggle = useCallback(() => {
                 return (
                   <ParticipantThumbnail
                     key={`${participant._id}-${index}`}
-                    participantId={(participant as any).backendId || participant._id}
+                    participantId={getParticipantBackendId(participant) || participant._id}
+                    targetUserId={getParticipantUserId(participant) || participant._id}
                     name={participant.displayName || '알 수 없음'}
                     videoTrack={videoTrack}
                     audioTrack={audioTrack}
@@ -4592,6 +4597,8 @@ const handleWhiteboardToggle = useCallback(() => {
                     isRecording={isRecording} // ✅ Pass recording state
                     onKickParticipant={handleKickParticipantClick} // ✅ Kick participant handler
                     onLowerHand={handleHostLowerHand} // ✅ Lower hand handler for host
+                    onForceMuteParticipant={handleForceMuteParticipant}
+                    onForceCameraOffParticipant={handleForceCameraOffParticipant}
                     onClick={() => {
                       setSelectedParticipantId(participant._id);
                       // Participant selection only updates the main video display - no navigation needed
@@ -5734,11 +5741,12 @@ const handleWhiteboardToggle = useCallback(() => {
           position: 'fixed',
           right: 0,
             top: isMobile ? '56px' : '70px',
+            bottom: isMobile ? 0 : 'auto',
             width: isMobile ? '100%' : '400px',
-            height: isMobile ? `calc(${viewportHeightValue} - 136px)` : `calc(${viewportHeightValue} - 150px)`,
+            height: isMobile ? 'auto' : `calc(${viewportHeightValue} - 150px)`,
             backgroundColor: '#ffffff',
             borderLeft: '1px solid #e5e7eb',
-            zIndex: 999,
+            zIndex: isMobile ? 1001 : 999,
         display: 'flex',
             flexDirection: 'column',
             boxShadow: '-4px 0 12px rgba(0,0,0,0.1)'
@@ -5753,6 +5761,26 @@ const handleWhiteboardToggle = useCallback(() => {
               <h3 style={{ margin: 0, fontSize: '18px', fontWeight: '600', color: '#111827' }}>
                 {isHost ? '참가자 & 채팅' : '채팅'}
               </h3>
+              {isMobile && (
+                <button
+                  onClick={() => setSidebarOpen(false)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    padding: '4px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: '#6b7280'
+                  }}
+                >
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                  </svg>
+                </button>
+              )}
         </div>
 
                       {/* Only show Active Students tab if user is confirmed meeting host - strict check */}
@@ -5861,7 +5889,12 @@ const handleWhiteboardToggle = useCallback(() => {
                         </div>
                       )}
 
-            <div style={{ flex: 1, overflow: 'auto' }}>
+            <div style={{ 
+              flex: 1, 
+              overflow: activeTab === 'chat' ? 'hidden' : 'auto',
+              display: 'flex',
+              flexDirection: 'column'
+            }}>
             {/* Double check - only show participants list if user is confirmed host - strict check */}
             {activeTab === 'participants' && isHost && currentParticipant && currentParticipant.role === 'HOST' && (
                 <div key="participants-tab" style={{ padding: '16px' }}>
@@ -5928,7 +5961,7 @@ const handleWhiteboardToggle = useCallback(() => {
                           <>
                             {participant.hasHandRaised && (
                               <button
-                                onClick={() => handleHostLowerHand(participant._id)}
+                                onClick={() => handleHostLowerHand(getParticipantUserId(participant) || participant._id)}
                                 style={{
                                   width: '32px',
                                   height: '32px',
@@ -5951,6 +5984,48 @@ const handleWhiteboardToggle = useCallback(() => {
                                 </svg>
                               </button>
                             )}
+                            <button
+                              onClick={() => handleForceMuteParticipant(getParticipantBackendId(participant) || participant._id)}
+                              style={{
+                                width: '32px',
+                                height: '32px',
+                                backgroundColor: '#f97316',
+                                border: 'none',
+                                cursor: 'pointer',
+                                color: 'white',
+                                borderRadius: '6px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                transition: 'all 0.2s ease',
+                                fontSize: '10px',
+                                fontWeight: 700
+                              }}
+                              title="Force mute participant"
+                            >
+                              MIC
+                            </button>
+                            <button
+                              onClick={() => handleForceCameraOffParticipant(getParticipantBackendId(participant) || participant._id)}
+                              style={{
+                                width: '32px',
+                                height: '32px',
+                                backgroundColor: '#8b5cf6',
+                                border: 'none',
+                                cursor: 'pointer',
+                                color: 'white',
+                                borderRadius: '6px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                transition: 'all 0.2s ease',
+                                fontSize: '10px',
+                                fontWeight: 700
+                              }}
+                              title="Force camera off participant"
+                            >
+                              CAM
+                            </button>
                             <button
                               onClick={() => handleKickParticipant(participant._id)}
                               style={{
@@ -5992,6 +6067,8 @@ const handleWhiteboardToggle = useCallback(() => {
                     token={localStorage.getItem('jwt') || ''}
                     participants={participants}
                     onUnreadCountChange={setUnreadMessageCount}
+                    isMobile={isMobile}
+                    showHeader={false}
                   />
                 </div>
             )}

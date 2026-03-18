@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { useWebSocketHandRaise } from '../../../hooks/useWebSocketHandRaise';
 import Swal from 'sweetalert2';
+import { getParticipantUserId } from '../../../lib/participant-identity';
 
 // ============================================================================
 // TYPES & INTERFACES
@@ -65,7 +66,7 @@ export const HandRaiseIndicator: React.FC<HandRaiseIndicatorProps> = ({
   // ============================================================================
   
   // ✅ CRITICAL: Normalize participant ID to string to ensure consistent matching
-  const participantId = String(currentParticipant?._id || '').trim();
+  const participantId = String(currentParticipant?.user?._id || currentParticipant?.userId || currentParticipant?._id || '').trim();
   
   
   const {
@@ -400,7 +401,10 @@ export const useParticipantsWithHandRaise = (
   return useMemo(() => {
     const enhancedParticipants = participants.map(participant => {
       const hasHandRaised = wsRaisedHands.some(
-        hand => hand.userId === participant._id
+        hand => {
+        const handId = String(hand.userId || '');
+          return handId !== '' && handId === String(getParticipantUserId(participant) || participant._id || '');
+        }
       ) || false;
       
       return {

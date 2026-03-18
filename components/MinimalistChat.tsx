@@ -17,6 +17,8 @@ interface MinimalistChatProps {
   token: string;
   participants?: any[];
   onUnreadCountChange?: (count: number) => void;
+  isMobile?: boolean;
+  showHeader?: boolean;
 }
 
 const MinimalistChat: React.FC<MinimalistChatProps> = ({
@@ -25,7 +27,9 @@ const MinimalistChat: React.FC<MinimalistChatProps> = ({
   isHost,
   token,
   participants = [],
-  onUnreadCountChange
+  onUnreadCountChange,
+  isMobile = false,
+  showHeader = true
 }) => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState('');
@@ -319,51 +323,53 @@ const MinimalistChat: React.FC<MinimalistChatProps> = ({
       backgroundColor: '#ffffff'
     }}>
       {/* Chat Header */}
-      <div style={{
-        padding: '16px 20px',
-        borderBottom: '1px solid #e9ecef',
-        backgroundColor: '#f8f9fa'
-      }}>
+      {showHeader && (
         <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between'
+          padding: '16px 20px',
+          borderBottom: '1px solid #e9ecef',
+          backgroundColor: '#f8f9fa'
         }}>
-          <h4 style={{
-            margin: 0,
-            fontSize: '16px',
-            fontWeight: '600',
-            color: '#333'
-          }}>
-            채팅
-          </h4>
           <div style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '8px'
+            justifyContent: 'space-between'
           }}>
-            <div style={{
-              width: '8px',
-              height: '8px',
-              borderRadius: '50%',
-              backgroundColor: isConnected ? '#28a745' : '#dc3545'
-            }}></div>
-            <span style={{
-              fontSize: '12px',
-              color: '#666'
+            <h4 style={{
+              margin: 0,
+              fontSize: '16px',
+              fontWeight: '600',
+              color: '#333'
             }}>
-              {isConnected ? '연결됨' : '연결 끊김'}
-            </span>
+              채팅
+            </h4>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px'
+            }}>
+              <div style={{
+                width: '8px',
+                height: '8px',
+                borderRadius: '50%',
+                backgroundColor: isConnected ? '#28a745' : '#dc3545'
+              }}></div>
+              <span style={{
+                fontSize: '12px',
+                color: '#666'
+              }}>
+                {isConnected ? '연결됨' : '연결 끊김'}
+              </span>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* Messages Area */}
       <div 
         style={{
           flex: 1,
           overflowY: 'auto',
-          padding: '16px 20px',
+          padding: isMobile ? '12px 16px' : '16px 20px',
           backgroundColor: '#ffffff'
         }}
         onScroll={handleScroll}
@@ -528,13 +534,14 @@ const MinimalistChat: React.FC<MinimalistChatProps> = ({
 
       {/* Message Input */}
       <div style={{
-        padding: '16px 20px',
+        padding: isMobile ? '12px 16px' : '16px 20px',
+        paddingBottom: isMobile ? 'calc(12px + env(safe-area-inset-bottom))' : '16px',
         borderTop: '1px solid #e9ecef',
         backgroundColor: '#ffffff'
       }}>
         <form onSubmit={handleSendMessage} style={{
           display: 'flex',
-          gap: '12px',
+          gap: isMobile ? '8px' : '12px',
           alignItems: 'flex-end'
         }}>
           <div style={{
@@ -552,17 +559,19 @@ const MinimalistChat: React.FC<MinimalistChatProps> = ({
               placeholder="메시지를 입력하세요..."
               style={{
                 width: '100%',
-                minHeight: '40px',
+                boxSizing: 'border-box',
+                minHeight: isMobile ? '36px' : '40px',
                 maxHeight: '120px',
-                padding: '12px 16px',
+                padding: isMobile ? '8px 12px' : '12px 16px',
                 border: '1px solid #e9ecef',
                 borderRadius: '20px',
-                fontSize: '14px',
+                fontSize: isMobile ? '14px' : '14px',
                 fontFamily: 'inherit',
                 resize: 'none',
                 outline: 'none',
                 backgroundColor: '#f8f9fa',
-                transition: 'all 0.2s ease'
+                transition: 'all 0.2s ease',
+                lineHeight: '1.4'
               }}
               onFocus={(e) => {
                 e.target.style.backgroundColor = '#ffffff';
@@ -581,8 +590,8 @@ const MinimalistChat: React.FC<MinimalistChatProps> = ({
             type="submit"
             disabled={!newMessage.trim()}
             style={{
-              width: '40px',
-              height: '40px',
+              width: isMobile ? '36px' : '40px',
+              height: isMobile ? '36px' : '40px',
               borderRadius: '50%',
               border: 'none',
               backgroundColor: newMessage.trim() ? '#007bff' : '#e9ecef',
@@ -591,11 +600,14 @@ const MinimalistChat: React.FC<MinimalistChatProps> = ({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              fontSize: '16px',
-              transition: 'all 0.2s ease'
+              transition: 'all 0.2s ease',
+              flexShrink: 0
             }}
           >
-            ➤
+            <svg width={isMobile ? "16" : "18"} height={isMobile ? "16" : "18"} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13"></line>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+            </svg>
           </button>
         </form>
       </div>

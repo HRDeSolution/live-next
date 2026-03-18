@@ -95,7 +95,6 @@ class RecordingStorage {
       const request = store.add(metadata);
 
       request.onsuccess = () => {
-        console.log(`[RecordingStorage] ✅ Saved recording to IndexedDB: ${id}`);
         resolve(id);
       };
 
@@ -192,7 +191,6 @@ class RecordingStorage {
       const request = store.delete(id);
 
       request.onsuccess = () => {
-        console.log(`[RecordingStorage] ✅ Deleted recording from IndexedDB: ${id}`);
         resolve();
       };
 
@@ -285,7 +283,6 @@ class RecordingStorage {
           }
         });
 
-        console.log(`[RecordingStorage] 🧹 Cleaned up ${deletedCount} old recordings`);
         resolve();
       };
 

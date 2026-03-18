@@ -90,6 +90,7 @@ export const useWebSocketHandRaise = ({
     socket.emit('RAISE_HAND', {
       meetingId,
       userId,
+      targetUserId: userId,
       displayName
     });
     
@@ -117,6 +118,7 @@ export const useWebSocketHandRaise = ({
     socket.emit('LOWER_HAND', {
       meetingId,
       userId,
+      targetUserId: userId,
       displayName
     });
     
@@ -140,19 +142,20 @@ export const useWebSocketHandRaise = ({
   useEffect(() => {
     if (!socket) return;
 
-    const handleHandRaised = (data: HandRaiseInfo) => {
+    const handleHandRaised = (data: HandRaiseInfo & { targetUserId?: string; participantId?: string }) => {
       setIsLoading(false);
       
       // ✅ CRITICAL: Check if this is our hand - use string comparison to handle type differences
-      const dataUserIdStr = String(data.userId || '').trim();
+      const dataUserIdStr = String((data as any).targetUserId || data.userId || (data as any).participantId || '').trim();
       const myUserIdStr = String(userId || '').trim();
       const isMyHand = dataUserIdStr === myUserIdStr && dataUserIdStr !== '';
       
       
       setRaisedHands(prev => {
         // Remove any existing entry for this user
-        const filtered = prev.filter(hand => hand.userId !== data.userId);
-        const newHands = [...filtered, data];
+        const normalizedData = { ...data, userId: dataUserIdStr } as HandRaiseInfo;
+        const filtered = prev.filter(hand => hand.userId !== dataUserIdStr);
+        const newHands = [...filtered, normalizedData];
         return newHands;
       });
       
@@ -173,11 +176,11 @@ export const useWebSocketHandRaise = ({
       callbacksRef.current.onHandRaised?.(data);
     };
 
-    const handleHandLowered = (data: HandRaiseInfo & { participantId?: string }) => {
+    const handleHandLowered = (data: HandRaiseInfo & { participantId?: string; targetUserId?: string }) => {
       setIsLoading(false);
       
       // ✅ FIX: Handle both userId and participantId fields - use string comparison
-      const idToCheck = String(data.userId || (data as any).participantId || '').trim();
+      const idToCheck = String((data as any).targetUserId || data.userId || (data as any).participantId || '').trim();
       const myUserIdStr = String(userId || '').trim();
       const isMyHand = idToCheck === myUserIdStr && idToCheck !== '';
       
@@ -240,16 +243,17 @@ export const useWebSocketHandRaise = ({
       setMyHandRaised(!!myHand);
     };
 
-    const handleHandLoweredByHost = (data: HandRaiseInfo & { hostId: string; hostDisplayName: string; reason?: string }) => {
+    const handleHandLoweredByHost = (data: HandRaiseInfo & { hostId: string; hostDisplayName: string; reason?: string; targetUserId?: string }) => {
       setIsLoading(false);
       
       setRaisedHands(prev => {
-        const newHands = prev.filter(hand => hand.userId !== data.userId);
+        const loweredId = (data as any).targetUserId || data.userId;
+        const newHands = prev.filter(hand => hand.userId !== loweredId);
         return newHands;
       });
       
       // Update my hand status if it's my hand
-      if (data.userId === userId) {
+      if (((data as any).targetUserId || data.userId) === userId) {
         setMyHandRaised(false);
       }
       

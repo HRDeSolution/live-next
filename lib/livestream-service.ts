@@ -356,7 +356,7 @@ export const transferHost = async (meetingId: string, newHostId: string, reason?
     const result = await makeGraphQLRequest(TRANSFER_HOST, {
       input: {
         meetingId,
-        newHostId,
+        newHostParticipantId: newHostId,
         reason: reason || 'Transferring host role'
       }
     });
@@ -373,7 +373,7 @@ export const forceMute = async (meetingId: string, participantId: string, reason
       input: {
         meetingId,
         participantId,
-        micState: 'MUTED_BY_HOST',
+        track: 'MIC',
         reason: reason || 'Please mute your microphone'
       }
     });
@@ -389,7 +389,6 @@ export const forceCameraOff = async (meetingId: string, participantId: string, r
       input: {
         meetingId,
         participantId,
-        cameraState: 'OFF_BY_HOST',
         reason: reason || 'Please turn off your camera'
       }
     });

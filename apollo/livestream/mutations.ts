@@ -206,6 +206,11 @@ export const REMOVE_PARTICIPANT = gql`
     removeParticipant(participantId: $participantId) {
       success
       message
+      removedParticipant {
+        userId
+        meetingId
+        displayName
+      }
     }
   }
 `;
@@ -278,6 +283,21 @@ export const TRANSFER_HOST = gql`
     transferHost(input: $input) {
       success
       message
+      newHostId
+      newHostParticipantId
+      newLiveKitToken
+    }
+  }
+`;
+
+export const FORCE_SCREEN_SHARE_CONTROL = gql`
+  mutation ForceScreenShareControl($input: ForceScreenShareInput!) {
+    forceScreenShareControl(input: $input) {
+      success
+      message
+      participantId
+      screenState
+      screenShareInfo
     }
   }
 `;

@@ -64,7 +64,6 @@ const ClientSideRecording: React.FC<ClientSideRecordingProps> = ({
           meetingName || `Meeting_${meetingId}_${new Date().toISOString().split('T')[0]}`
         );
         recordingIdRef.current = currentStorageId;
-        console.log(`[Recording] ✅ Saved to IndexedDB: ${currentStorageId}`);
       }
 
       // Step 2: Update status to uploading
@@ -105,7 +104,6 @@ const ClientSideRecording: React.FC<ClientSideRecordingProps> = ({
           // Step 4: Upload successful - delete from IndexedDB
           await recordingStorage.deleteRecording(currentStorageId);
           setUploadProgress('Upload complete!');
-          console.log(`[Recording] ✅ Upload successful, deleted from IndexedDB: ${currentStorageId}`);
 
           setRecordingUrl(result.recordingId);
           onRecordingComplete?.(result.recordingId);
@@ -121,7 +119,6 @@ const ClientSideRecording: React.FC<ClientSideRecordingProps> = ({
           
           // Don't retry if aborted (user navigated away)
           if (error.name === 'AbortError') {
-            console.log('[Recording] Upload aborted');
             await recordingStorage.updateRecordingStatus(currentStorageId, 'pending', false);
             isUploadingRef.current = false;
             setIsUploading(false);
@@ -167,7 +164,6 @@ const ClientSideRecording: React.FC<ClientSideRecordingProps> = ({
       // sendBeacon doesn't work well with FormData, so we'll just ensure
       // the recording is marked as pending for retry on next page load
       recordingStorage.updateRecordingStatus(storageId, 'pending', false).then(() => {
-        console.log('[Recording] ✅ Marked recording for retry on next page load');
       }).catch(err => {
         console.error('[Recording] ❌ Failed to mark for retry:', err);
       });
@@ -271,7 +267,6 @@ const ClientSideRecording: React.FC<ClientSideRecordingProps> = ({
             type: mimeType,
           });
 
-          console.log(`[Recording] 📦 Recording stopped, blob size: ${(blob.size / 1024 / 1024).toFixed(2)} MB`);
           
           // ✅ CRITICAL FIX: Save to IndexedDB IMMEDIATELY (synchronously) before any async operations
           // This ensures recording is saved even if page unloads
@@ -284,7 +279,6 @@ const ClientSideRecording: React.FC<ClientSideRecordingProps> = ({
               meetingName || `Meeting_${meetingId}_${new Date().toISOString().split('T')[0]}`
             );
             recordingIdRef.current = storageId;
-            console.log(`[Recording] ✅ CRITICAL: Saved to IndexedDB BEFORE upload: ${storageId}`);
           } catch (saveError) {
             console.error('[Recording] ❌ Failed to save to IndexedDB:', saveError);
             // Continue anyway - try to upload directly
@@ -306,7 +300,6 @@ const ClientSideRecording: React.FC<ClientSideRecordingProps> = ({
                 userId,
                 meetingName || `Meeting_${meetingId}_${new Date().toISOString().split('T')[0]}`
               ).then(id => {
-                console.log(`[Recording] ✅ Emergency save successful: ${id}`);
                 recordingIdRef.current = id;
               }).catch(err => {
                 console.error('[Recording] ❌ Emergency save failed:', err);
@@ -333,7 +326,6 @@ const ClientSideRecording: React.FC<ClientSideRecordingProps> = ({
 
   const stopRecording = useCallback(() => {
     if (mediaRecorderRef.current && isRecording) {
-      console.log('[Recording] Stopping recording...');
       mediaRecorderRef.current.stop();
       
       if (streamRef.current) {
@@ -357,7 +349,6 @@ const ClientSideRecording: React.FC<ClientSideRecordingProps> = ({
    */
   React.useEffect(() => {
     if (meetingStatus === 'ENDED' && isRecording) {
-      console.log('[Recording] Meeting ended, stopping recording...');
       stopRecording();
     }
   }, [meetingStatus, isRecording, stopRecording]);
@@ -379,7 +370,6 @@ const ClientSideRecording: React.FC<ClientSideRecordingProps> = ({
       if (recordingIdRef.current && !isUploadingRef.current) {
         recordingStorage.getRecording(recordingIdRef.current).then(metadata => {
           if (metadata && (metadata.status === 'pending' || metadata.status === 'uploading')) {
-            console.log('[Recording] Page unloading, marking recording for retry...');
             uploadWithBeacon(recordingIdRef.current!);
           }
         }).catch(err => {
@@ -419,12 +409,10 @@ const ClientSideRecording: React.FC<ClientSideRecordingProps> = ({
         const allRecordings = [...failedRecordings, ...pendingRecordings];
         
         if (allRecordings.length > 0) {
-          console.log(`[Recording] 🔄 Found ${allRecordings.length} recordings to retry`);
           
           // Retry uploads for this meeting
           for (const recording of allRecordings) {
             if (recording.meetingId === meetingId && !isUploadingRef.current) {
-              console.log(`[Recording] 🔄 Retrying upload: ${recording.id}`);
               uploadRecording(recording.blob, recording.id).catch(err => {
                 console.error(`[Recording] Retry failed for ${recording.id}:`, err);
               });

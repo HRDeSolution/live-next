@@ -3,6 +3,7 @@ import styles from './RoomMain.module.scss';
 
 interface ParticipantThumbnailProps {
   participantId: string;
+  targetUserId?: string;
   name: string;
   videoTrack?: any;
   audioTrack?: any;
@@ -19,12 +20,15 @@ interface ParticipantThumbnailProps {
   currentUserIsHost?: boolean; // ✅ Check if current user is host
   isRecording?: boolean; // ✅ Check if recording is active
   onKickParticipant?: (participant: any) => void; // ✅ Kick participant callback
-  onLowerHand?: (participantId: string) => void; // ✅ Lower hand callback for host
+  onLowerHand?: (targetUserId: string) => void; // ✅ Lower hand callback for host
+  onForceMuteParticipant?: (participantId: string) => void;
+  onForceCameraOffParticipant?: (participantId: string) => void;
   onClick?: () => void;
 }
 
 export const ParticipantThumbnail: React.FC<ParticipantThumbnailProps> = ({
   participantId,
+  targetUserId,
   name,
   videoTrack,
   audioTrack,
@@ -42,6 +46,8 @@ export const ParticipantThumbnail: React.FC<ParticipantThumbnailProps> = ({
   isRecording = false, // ✅ Whether recording is active
   onKickParticipant, // ✅ Kick participant handler
   onLowerHand, // ✅ Lower hand handler
+  onForceMuteParticipant,
+  onForceCameraOffParticipant,
   onClick,
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -179,7 +185,7 @@ export const ParticipantThumbnail: React.FC<ParticipantThumbnailProps> = ({
             <button
               onClick={(e) => {
                 e.stopPropagation(); // Prevent triggering onClick on parent
-                onLowerHand && onLowerHand(participantId);
+                onLowerHand && onLowerHand(targetUserId || participantId);
               }}
               title="참가자 손 내리기"
               style={{ 
@@ -202,6 +208,52 @@ export const ParticipantThumbnail: React.FC<ParticipantThumbnailProps> = ({
           )}
           
           {/* Remove/Kick Button */}
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onForceMuteParticipant && onForceMuteParticipant(participantId);
+            }}
+            title="참가자 마이크 끄기"
+            style={{
+              width: '32px',
+              height: '32px',
+              background: '#f97316',
+              color: '#fff',
+              border: 'none',
+              borderRadius: '6px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '13px',
+              fontWeight: 'bold'
+            }}
+          >
+            MIC
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onForceCameraOffParticipant && onForceCameraOffParticipant(participantId);
+            }}
+            title="참가자 카메라 끄기"
+            style={{
+              width: '32px',
+              height: '32px',
+              background: '#8b5cf6',
+              color: '#fff',
+              border: 'none',
+              borderRadius: '6px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '13px',
+              fontWeight: 'bold'
+            }}
+          >
+            CAM
+          </button>
           <button
             onClick={(e) => {
               e.stopPropagation(); // Prevent triggering onClick on parent

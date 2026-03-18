@@ -103,6 +103,8 @@ export const useHandRaise = ({
     
     socket.emit('RAISE_HAND', {
       meetingId,
+      userId: participantId,
+      targetUserId: participantId,
       participantId,
       reason,
     });
@@ -130,6 +132,8 @@ export const useHandRaise = ({
     
     socket.emit('LOWER_HAND', {
       meetingId,
+      userId: participantId,
+      targetUserId: participantId,
       participantId,
       reason,
     });
@@ -151,6 +155,7 @@ export const useHandRaise = ({
     
     socket.emit('HOST_LOWER_HAND', {
       meetingId,
+      targetUserId: targetParticipantId,
       participantId: targetParticipantId,
       reason,
     });

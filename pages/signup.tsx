@@ -33,7 +33,7 @@ const SignupPage: React.FC = () => {
             </p>
 
             <a
-              href="https://live.hrdeedu.co.kr/live_made_by_andrew/_manager"
+              href="https://live.hrdeedu.com/live_made_by_andrew/_manager"
               className="onair-dashboard-button"
             >
               HRDe Dashboard

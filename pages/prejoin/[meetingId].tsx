@@ -126,7 +126,6 @@ const PrejoinPage = () => {
   const getTimestamp = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const logPerformance = (label: string, durationMs: number) => {
     if (typeof console !== 'undefined') {
-      console.info(`[Prejoin] ${label} took ${durationMs.toFixed(0)}ms`);
     }
   };
 
