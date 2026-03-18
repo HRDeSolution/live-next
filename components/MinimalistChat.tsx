@@ -19,6 +19,7 @@ interface MinimalistChatProps {
   onUnreadCountChange?: (count: number) => void;
   isMobile?: boolean;
   showHeader?: boolean;
+  isActive?: boolean;
 }
 
 const MinimalistChat: React.FC<MinimalistChatProps> = ({
@@ -29,7 +30,8 @@ const MinimalistChat: React.FC<MinimalistChatProps> = ({
   participants = [],
   onUnreadCountChange,
   isMobile = false,
-  showHeader = true
+  showHeader = true,
+  isActive = true
 }) => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState('');
@@ -216,26 +218,45 @@ const MinimalistChat: React.FC<MinimalistChatProps> = ({
   }, [participants]);
 
   const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
   };
+
+  const lastProcessedMessageId = useRef<string>('');
 
   // Track unread messages
   useEffect(() => {
     if (messages.length > 0) {
       const lastMessage = messages[messages.length - 1];
-      const isOwnMessage = lastMessage.displayName === (currentUser?.displayName || '나');
       
-      // If it's not the user's own message and user hasn't scrolled manually
-      if (!isOwnMessage && !isUserScrolled.current) {
-        // User is at bottom, mark as read
-        setLastReadMessageId(lastMessage._id);
-        setUnreadCount(0);
-      } else if (!isOwnMessage && isUserScrolled.current) {
-        // User is not at bottom, increment unread count
-        setUnreadCount(prev => prev + 1);
+      // Only process if this is a new message
+      if (lastProcessedMessageId.current !== lastMessage._id) {
+        lastProcessedMessageId.current = lastMessage._id;
+        const isOwnMessage = lastMessage.displayName === (currentUser?.displayName || '나');
+        
+        // If it's not the user's own message
+        if (!isOwnMessage) {
+          // If chat is active and user hasn't scrolled up, mark as read
+          if (isActive && !isUserScrolled.current) {
+            setLastReadMessageId(lastMessage._id);
+            setUnreadCount(0);
+          } else {
+            // If chat is inactive or user scrolled up, increment unread count
+            setUnreadCount(prev => prev + 1);
+          }
+        }
       }
     }
-  }, [messages, currentUser]);
+  }, [messages, currentUser, isActive]);
+
+  // Reset unread count when chat becomes active and user is at bottom
+  useEffect(() => {
+    if (isActive && !isUserScrolled.current) {
+      setUnreadCount(0);
+      if (messages.length > 0) {
+        setLastReadMessageId(messages[messages.length - 1]._id);
+      }
+    }
+  }, [isActive, messages.length]);
 
   // Update parent component with unread count
   useEffect(() => {
@@ -249,10 +270,24 @@ const MinimalistChat: React.FC<MinimalistChatProps> = ({
     }
   }, [messages]);
 
+  // Scroll to bottom when the chat becomes active
+  useEffect(() => {
+    if (isActive && !isUserScrolled.current) {
+      // Small delay to ensure the DOM is updated and display: none is removed
+      setTimeout(() => {
+        scrollToBottom();
+      }, 50);
+    }
+  }, [isActive]);
+
   // Reset unread count when user scrolls to bottom
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const element = e.currentTarget;
-    const isAtBottom = element.scrollHeight - element.scrollTop === element.clientHeight;
+    
+    // Ignore scroll events when element is hidden
+    if (element.clientHeight === 0) return;
+    
+    const isAtBottom = Math.abs(element.scrollHeight - element.scrollTop - element.clientHeight) < 10;
     
     if (isAtBottom) {
       setUnreadCount(0);
@@ -320,7 +355,8 @@ const MinimalistChat: React.FC<MinimalistChatProps> = ({
       display: 'flex',
       flexDirection: 'column',
       height: '100%',
-      backgroundColor: '#ffffff'
+      backgroundColor: '#ffffff',
+      position: 'relative'
     }}>
       {/* Chat Header */}
       {showHeader && (
@@ -531,6 +567,55 @@ const MinimalistChat: React.FC<MinimalistChatProps> = ({
         })}
         <div ref={messagesEndRef} />
       </div>
+
+      {/* New Messages Indicator */}
+      {unreadCount > 0 && isUserScrolled.current && (
+        <div style={{
+          position: 'absolute',
+          bottom: isMobile ? '80px' : '90px',
+          left: '0',
+          right: '0',
+          display: 'flex',
+          justifyContent: 'center',
+          pointerEvents: 'none',
+          zIndex: 10
+        }}>
+          <button
+            onClick={(e) => {
+              e.preventDefault();
+              scrollToBottom();
+              setUnreadCount(0);
+              isUserScrolled.current = false;
+              if (messages.length > 0) {
+                setLastReadMessageId(messages[messages.length - 1]._id);
+              }
+            }}
+            style={{
+              backgroundColor: '#007bff',
+              color: 'white',
+              border: 'none',
+              borderRadius: '16px',
+              padding: '6px 16px',
+              fontSize: '12px',
+              fontWeight: 'bold',
+              cursor: 'pointer',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              pointerEvents: 'auto',
+              transition: 'transform 0.2s ease, background-color 0.2s ease'
+            }}
+            onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#0056b3'}
+            onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#007bff'}
+          >
+            <span>새 메시지 {unreadCount}개</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 5v14M19 12l-7 7-7-7"/>
+            </svg>
+          </button>
+        </div>
+      )}
 
       {/* Message Input */}
       <div style={{

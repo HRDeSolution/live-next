@@ -72,11 +72,12 @@ const WhiteboardComponent: React.FC<WhiteboardComponentProps> = ({
   const excalidrawRef = useRef<ExcalidrawImperativeAPI>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
-  const keepAliveIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const keepAliveTimeoutRef = useRef<number | null>(null);
+  const keepAliveIdleCallbackRef = useRef<number | null>(null);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const mutationObserverRef = useRef<MutationObserver | null>(null);
   const resizeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  // captureIntervalRef 제거 - 한 번만 캡처하므로 더 이상 필요 없음
+  const isDrawingRef = useRef<boolean>(false);
 
   // captureCanvasStream 함수 제거 - useEffect에서 직접 처리
   // 이렇게 하면 더 효율적이고 불필요한 함수 호출을 피할 수 있음
@@ -249,34 +250,66 @@ const WhiteboardComponent: React.FC<WhiteboardComponentProps> = ({
               // 스트림을 활성 상태로 유지하기 위해 주기적으로 다시 그리기 강제
               const videoTrack = mediaStream.getVideoTracks()[0];
               if (videoTrack && videoTrack.readyState === 'live') {
-                // 기존 interval 정리
-                if (keepAliveIntervalRef.current) {
-                  clearInterval(keepAliveIntervalRef.current);
+                // 기존 keep-alive 정리
+                if (keepAliveTimeoutRef.current) {
+                  clearTimeout(keepAliveTimeoutRef.current);
+                  keepAliveTimeoutRef.current = null;
+                }
+                if (keepAliveIdleCallbackRef.current && 'cancelIdleCallback' in window) {
+                  (window as any).cancelIdleCallback(keepAliveIdleCallbackRef.current);
+                  keepAliveIdleCallbackRef.current = null;
                 }
                 
-                // 스트림을 활성 상태로 유지하기 위해 100ms마다 캔버스 다시 그리기 강제
-                // 검은 화면을 유발하는 10초 타임아웃보다 빠름
-                keepAliveIntervalRef.current = setInterval(() => {
-                  if (canvasElement && isMounted && isActive) {
-                    const ctx = (canvasElement as HTMLCanvasElement).getContext('2d');
-                    if (ctx && videoTrack.readyState === 'live') {
-                      // 스트림을 활성 상태로 유지하는 최소 작업
-                      // 단일 픽셀을 읽어서 다시 쓰기 (시각적 출력 변경 없음)
-                      try {
+                // 스트림을 활성 상태로 유지하기 위해 requestIdleCallback 사용
+                // 이렇게 하면 그리기 작업을 방해하지 않고 유휴 시간에만 실행됨
+                const performKeepAlive = () => {
+                  if (!isMounted || !isActive) return;
+                  
+                  // 그리기 중이면 keep-alive 건너뛰기 (latency 방지)
+                  if (isDrawingRef.current) {
+                    scheduleNextKeepAlive();
+                    return;
+                  }
+                  
+                  if (canvasElement && videoTrack.readyState === 'live') {
+                    try {
+                      const ctx = (canvasElement as HTMLCanvasElement).getContext('2d');
+                      if (ctx) {
                         const imageData = ctx.getImageData(0, 0, 1, 1);
                         ctx.putImageData(imageData, 0, 0);
-                      } catch (e) {
-                        // 오류 무시 - 캔버스가 잠겨 있을 수 있음
                       }
-                    } else if (videoTrack.readyState !== 'live') {
-                      // 트랙 종료, interval 정리
-                      if (keepAliveIntervalRef.current) {
-                        clearInterval(keepAliveIntervalRef.current);
-                        keepAliveIntervalRef.current = null;
-                      }
+                    } catch (e) {
+                      // 오류 무시 - 캔버스가 잠겨 있을 수 있음
                     }
+                  } else if (videoTrack.readyState !== 'live') {
+                    // 트랙 종료, keep-alive 중지
+                    return;
                   }
-                }, 100); // 10초 타임아웃 방지를 위해 100ms마다
+                  
+                  scheduleNextKeepAlive();
+                };
+                
+                const scheduleNextKeepAlive = () => {
+                  if (!isMounted || !isActive) return;
+                  
+                  // requestIdleCallback 사용 (지원되는 경우)
+                  // 그리기 작업을 방해하지 않도록 유휴 시간에만 실행
+                  if ('requestIdleCallback' in window) {
+                    keepAliveTimeoutRef.current = window.setTimeout(() => {
+                      if (!isMounted || !isActive) return;
+                      keepAliveIdleCallbackRef.current = (window as any).requestIdleCallback(
+                        performKeepAlive,
+                        { timeout: 1000 } // 최대 1초 대기
+                      );
+                    }, 500) as unknown as number; // 500ms 간격 (100ms에서 증가)
+                  } else {
+                    // requestIdleCallback 미지원 시 setTimeout 사용
+                    keepAliveTimeoutRef.current = window.setTimeout(performKeepAlive, 500) as unknown as number;
+                  }
+                };
+                
+                // 첫 번째 keep-alive 스케줄링
+                scheduleNextKeepAlive();
               }
             } else {
               throw new Error('스트림이 활성화되지 않음');
@@ -311,10 +344,14 @@ const WhiteboardComponent: React.FC<WhiteboardComponentProps> = ({
       isMounted = false;
       clearTimeout(initTimeout);
       
-      // 중요 수정: keep-alive interval 정리
-      if (keepAliveIntervalRef.current) {
-        clearInterval(keepAliveIntervalRef.current);
-        keepAliveIntervalRef.current = null;
+      // 중요 수정: keep-alive 타이머 및 idle callback 정리
+      if (keepAliveTimeoutRef.current) {
+        clearTimeout(keepAliveTimeoutRef.current);
+        keepAliveTimeoutRef.current = null;
+      }
+      if (keepAliveIdleCallbackRef.current && 'cancelIdleCallback' in window) {
+        (window as any).cancelIdleCallback(keepAliveIdleCallbackRef.current);
+        keepAliveIdleCallbackRef.current = null;
       }
       
       // 언마운트 시 정리
@@ -353,13 +390,17 @@ const WhiteboardComponent: React.FC<WhiteboardComponentProps> = ({
         // ✅ MOBILE FIX: Ensure proper viewport sizing on mobile
         maxWidth: isMobile ? '100vw' : '100%',
         maxHeight: isMobile ? '100vh' : '100%',
-        // Ensure coordinate system is always correct
-        transform: 'translateZ(0)', // Force GPU acceleration for better coordinate accuracy
-        // ✅ MOBILE FIX: Prevent text selection but allow Excalidraw touch interactions
+        // ✅ STYLUS/PEN OPTIMIZATION: Force GPU acceleration for smoother rendering
+        transform: 'translateZ(0)',
+        // ✅ STYLUS/PEN OPTIMIZATION: Hint browser about upcoming transforms for better performance
+        willChange: 'transform',
+        // ✅ STYLUS/PEN OPTIMIZATION: Prevent text selection but allow drawing
         userSelect: 'none',
         WebkitUserSelect: 'none',
-        // ✅ MOBILE FIX: Allow pan and pinch for Excalidraw, but prevent text selection
-        touchAction: 'pan-x pan-y pinch-zoom', // Allow Excalidraw's touch gestures
+        // ✅ STYLUS/PEN OPTIMIZATION: Use 'none' for better stylus input handling
+        // This prevents browser default touch behaviors that can interfere with pen input
+        // Excalidraw handles its own pan/zoom internally
+        touchAction: 'none',
         ...style,
       }}
     >
@@ -375,7 +416,9 @@ const WhiteboardComponent: React.FC<WhiteboardComponentProps> = ({
         // ✅ MOBILE FIX: Ensure proper sizing on mobile
         maxWidth: isMobile ? '100vw' : '100%',
         maxHeight: isMobile ? '100vh' : '100%',
-        overflow: 'hidden'
+        overflow: 'hidden',
+        // ✅ STYLUS/PEN OPTIMIZATION: Propagate touch-action to inner containers
+        touchAction: 'none',
       }}>
         <div style={{
           width: '100%',
@@ -387,7 +430,9 @@ const WhiteboardComponent: React.FC<WhiteboardComponentProps> = ({
           // ✅ MOBILE FIX: Ensure Excalidraw container fills available space
           minWidth: 0,
           minHeight: 0,
-          overflow: 'hidden'
+          overflow: 'hidden',
+          // ✅ STYLUS/PEN OPTIMIZATION: Ensure pen input is handled directly by Excalidraw
+          touchAction: 'none',
         }}>
           <Excalidraw
             ref={(api) => {
@@ -403,22 +448,17 @@ const WhiteboardComponent: React.FC<WhiteboardComponentProps> = ({
               }
             }}
             onChange={(elements, appState) => {
-              // 중요 수정: 유휴 상태에서도 스트림을 활성 상태로 유지하기 위해 캔버스 다시 그리기 강제
-              // 이렇게 하면 비활성 상태 후 스트림이 검은 화면으로 변하는 것을 방지
-              if (containerRef.current) {
-                const canvasElement = containerRef.current.querySelector('canvas');
-                if (canvasElement && stream) {
-                  // 스트림을 활성 상태로 유지하기 위해 최소한의 다시 그리기 강제
-                  // canvas.captureStream()은 계속 프레임을 생성함
-                  const ctx = (canvasElement as HTMLCanvasElement).getContext('2d');
-                  if (ctx) {
-                    // 시각적 출력에 영향을 주지 않는 작은 다시 그리기 트리거
-                    // 이것이 스트림을 활성 상태로 유지함
-                    const imageData = ctx.getImageData(0, 0, 1, 1);
-                    ctx.putImageData(imageData, 0, 0);
-                  }
-                }
-              }
+              // 스트림 유지는 keep-alive 메커니즘에서 처리됨
+              // onChange에서 getImageData/putImageData 호출 제거하여 그리기 latency 개선
+              // Excalidraw의 그리기 작업이 캔버스를 업데이트하면 captureStream이 자동으로 프레임 생성
+            }}
+            onPointerDown={() => {
+              // 그리기 시작 - keep-alive 일시 중지하여 latency 방지
+              isDrawingRef.current = true;
+            }}
+            onPointerUp={() => {
+              // 그리기 종료 - keep-alive 재개
+              isDrawingRef.current = false;
             }}
             // 호스트가 그릴 수 있도록 보기 모드 비활성화
             viewModeEnabled={false}

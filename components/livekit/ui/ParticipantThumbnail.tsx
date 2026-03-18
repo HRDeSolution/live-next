@@ -224,12 +224,12 @@ export const ParticipantThumbnail: React.FC<ParticipantThumbnailProps> = ({
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '13px',
-              fontWeight: 'bold'
+              justifyContent: 'center'
             }}
           >
-            MIC
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
+              <path d="M19 11h-1.7a6.97 6.97 0 0 1-.43 2.05l1.23 1.23a8.994 8.994 0 0 0 .9-3.28zM12 3a3 3 0 0 0-3 3v.18l6 6V6a3 3 0 0 0-3-3zM4.27 3L3 4.27l6.01 6.01V11a3 3 0 0 0 3 3c.22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52a5 5 0 0 1-5-5H5a7 7 0 0 0 11.29 5.29L19.73 21 21 19.73 4.27 3z"/>
+            </svg>
           </button>
           <button
             onClick={(e) => {
@@ -247,12 +247,12 @@ export const ParticipantThumbnail: React.FC<ParticipantThumbnailProps> = ({
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '13px',
-              fontWeight: 'bold'
+              justifyContent: 'center'
             }}
           >
-            CAM
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
+              <path d="M21 6.5l-4 4V7a1 1 0 0 0-1-1H9.82L21 17.18V6.5zM3.27 2L2 3.27 4.73 6H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12c.21 0 .39-.08.54-.18L19.73 21 21 19.73 3.27 2z"/>
+            </svg>
           </button>
           <button
             onClick={(e) => {
@@ -270,12 +270,12 @@ export const ParticipantThumbnail: React.FC<ParticipantThumbnailProps> = ({
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '18px',
-              fontWeight: 'bold'
+              justifyContent: 'center'
             }}
           >
-            ✖
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z"/>
+            </svg>
           </button>
         </div>
       )}

@@ -3101,24 +3101,77 @@ const handleWhiteboardToggle = useCallback(() => {
       osc.start();
       osc.stop(ctx.currentTime + 0.15); // short beep 150ms
 
-      // 🗣️ Then speak after slight delay
+      // 🗣️ Then speak after slight delay with fallback support
       setTimeout(() => {
-        if ('speechSynthesis' in window) {
-          const utterance = new SpeechSynthesisUtterance(message);
+        if ('speechSynthesis' in window && speechSynthesis.getVoices().length > 0) {
+          const voices = speechSynthesis.getVoices();
+          
+          // Priority 1: Try Korean voice
+          const koreanVoice = voices.find(v => 
+            v.lang === 'ko-KR' || 
+            v.lang === 'ko_KR' || 
+            v.lang.startsWith('ko')
+          );
+          
+          // Priority 2: Try English voice as fallback
+          const englishVoice = voices.find(v => 
+            v.lang === 'en-US' || 
+            v.lang === 'en-GB' || 
+            v.lang.startsWith('en')
+          );
+          
+          // Create appropriate message and voice
+          let utteranceMessage = message;
+          let selectedVoice = koreanVoice;
+          let selectedLang = 'ko-KR';
+          
+          if (koreanVoice) {
+            // Korean voice available - use Korean message
+            console.log('[Voice Announcement] Using Korean voice:', koreanVoice.name);
+          } else if (englishVoice) {
+            // Fallback to English voice with English message
+            selectedVoice = englishVoice;
+            selectedLang = 'en-US';
+            utteranceMessage = message.includes('시작') 
+              ? 'Recording started' 
+              : message.includes('종료') 
+                ? 'Recording stopped' 
+                : message;
+            console.log('[Voice Announcement] Korean voice not available, using English voice:', englishVoice.name);
+          } else if (voices.length > 0) {
+            // Use any available voice with Korean text
+            selectedVoice = voices[0];
+            console.log('[Voice Announcement] No Korean/English voice, using default:', voices[0].name);
+          } else {
+            // No voices available - beep only
+            console.log('[Voice Announcement] No voices available, beep only');
+            return;
+          }
+          
+          const utterance = new SpeechSynthesisUtterance(utteranceMessage);
+          utterance.lang = selectedLang;
           utterance.volume = 0.8;
           utterance.rate = 0.9;
           utterance.pitch = 1.0;
+          
+          if (selectedVoice) {
+            utterance.voice = selectedVoice;
+          }
 
-          const voices = speechSynthesis.getVoices();
-          const preferredVoice =
-            voices.find(v => v.name.includes('Female')) ||
-            voices.find(v => v.name.includes('Samantha') || v.name.includes('Zira'));
-          if (preferredVoice) utterance.voice = preferredVoice;
+          // Error handler for voice synthesis
+          utterance.onerror = (event) => {
+            console.error('[Voice Announcement] Speech synthesis error:', event.error);
+          };
 
           speechSynthesis.speak(utterance);
+        } else {
+          // Speech synthesis not supported or no voices - beep only
+          console.log('[Voice Announcement] Speech synthesis not available, beep only');
         }
       }, 300);
     } catch (error) {
+      console.error('[Voice Announcement] Error:', error);
+      // If error occurs, at least the beep sound was played
     }
   };
 
@@ -4276,9 +4329,9 @@ const handleWhiteboardToggle = useCallback(() => {
         </div>
       </div>
 
-        {/* Main Content - Hidden when PiP is active on mobile */}
+      {/* Main Content - Hidden when PiP is active on mobile */}
       <div style={{
-        height: viewportHeightValue,
+        flex: 1,
           paddingTop: isMobile ? '10px' : '10px',
           display: (isMobile && isPiPVisible) ? 'none' : 'flex',
           flexDirection: 'column', // Always column layout for better organization
@@ -4615,7 +4668,7 @@ const handleWhiteboardToggle = useCallback(() => {
           {/* ✅ FIX: Check for actual screen share track, not just queue state */}
           <div style={{
             flex: viewMode === 'grid' ? 1 : (thumbnailPanelOpen ? 1 : 1.2), // Full flex for grid mode
-            backgroundColor: isActuallyScreenSharing ? '#000000' : (viewMode === 'grid' ? '#f3f4f6' : '#f3f4f6'),
+            backgroundColor: isActuallyScreenSharing ? '#ffffff' : (viewMode === 'grid' ? '#ffffff' : '#ffffff'),
             display: 'flex',
             flexDirection: 'column',
             // ✅ MOBILE FIX: Full screen on mobile when screen sharing
@@ -5399,7 +5452,7 @@ const handleWhiteboardToggle = useCallback(() => {
               : (isMobile ? '80px' : '80px'),
             backgroundColor: isVideoPlayerMode 
               ? (showControls ? 'rgba(0, 0, 0, 0.7)' : 'transparent')
-              : 'transparent',
+              : '#ffffff',
             borderTop: isVideoPlayerMode 
               ? (showControls ? '1px solid rgba(255, 255, 255, 0.1)' : 'none')
               : 'none',
@@ -5997,13 +6050,13 @@ const handleWhiteboardToggle = useCallback(() => {
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                transition: 'all 0.2s ease',
-                                fontSize: '10px',
-                                fontWeight: 700
+                                transition: 'all 0.2s ease'
                               }}
                               title="Force mute participant"
                             >
-                              MIC
+                              <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
+                                <path d="M19 11h-1.7a6.97 6.97 0 0 1-.43 2.05l1.23 1.23a8.994 8.994 0 0 0 .9-3.28zM12 3a3 3 0 0 0-3 3v.18l6 6V6a3 3 0 0 0-3-3zM4.27 3L3 4.27l6.01 6.01V11a3 3 0 0 0 3 3c.22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52a5 5 0 0 1-5-5H5a7 7 0 0 0 11.29 5.29L19.73 21 21 19.73 4.27 3z"/>
+                              </svg>
                             </button>
                             <button
                               onClick={() => handleForceCameraOffParticipant(getParticipantBackendId(participant) || participant._id)}
@@ -6018,13 +6071,13 @@ const handleWhiteboardToggle = useCallback(() => {
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                transition: 'all 0.2s ease',
-                                fontSize: '10px',
-                                fontWeight: 700
+                                transition: 'all 0.2s ease'
                               }}
                               title="Force camera off participant"
                             >
-                              CAM
+                              <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
+                                <path d="M21 6.5l-4 4V7a1 1 0 0 0-1-1H9.82L21 17.18V6.5zM3.27 2L2 3.27 4.73 6H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12c.21 0 .39-.08.54-.18L19.73 21 21 19.73 3.27 2z"/>
+                              </svg>
                             </button>
                             <button
                               onClick={() => handleKickParticipant(participant._id)}
@@ -6043,8 +6096,8 @@ const handleWhiteboardToggle = useCallback(() => {
                               }}
                               title="Remove participant"
                             >
-                              <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
-                                <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
+                              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                                <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z"/>
                               </svg>
                             </button>
                           </>
@@ -6054,24 +6107,24 @@ const handleWhiteboardToggle = useCallback(() => {
                     ))}
                   </div>
                 )}
-            {activeTab === 'chat' && (
-                <div key="chat-tab" style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  height: '100%'
-                }}>
-                  <MinimalistChat
-                    meetingId={actualMeetingId}
-                    currentUser={currentUser}
-                    isHost={isHost}
-                    token={localStorage.getItem('jwt') || ''}
-                    participants={participants}
-                    onUnreadCountChange={setUnreadMessageCount}
-                    isMobile={isMobile}
-                    showHeader={false}
-                  />
-                </div>
-            )}
+            {/* Chat Tab - Always mounted to receive messages, hidden when not active */}
+            <div key="chat-tab" style={{
+              display: activeTab === 'chat' ? 'flex' : 'none',
+              flexDirection: 'column',
+              height: '100%'
+            }}>
+              <MinimalistChat
+                meetingId={actualMeetingId}
+                currentUser={currentUser}
+                isHost={isHost}
+                token={localStorage.getItem('jwt') || ''}
+                participants={participants}
+                onUnreadCountChange={setUnreadMessageCount}
+                isMobile={isMobile}
+                showHeader={false}
+                isActive={activeTab === 'chat'}
+              />
+            </div>
               </div>
             </div>
           )}
