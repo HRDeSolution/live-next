@@ -45,7 +45,13 @@ export const useModerationSocketEvents = ({
       onKicked();
     };
 
-    const handleForceMute = async () => {
+    const handleForceMute = async (data?: any) => {
+      const currentUserId = String(currentUser?._id || currentUser?.id || '');
+      const targetUserId = String(data?.targetUserId || '');
+      if (targetUserId && (!currentUserId || targetUserId !== currentUserId)) {
+        return;
+      }
+
       try {
         const local = liveKitService?.room?.localParticipant;
         if (local) {
@@ -65,7 +71,13 @@ export const useModerationSocketEvents = ({
       );
     };
 
-    const handleForceCameraOff = async () => {
+    const handleForceCameraOff = async (data?: any) => {
+      const currentUserId = String(currentUser?._id || currentUser?.id || '');
+      const targetUserId = String(data?.targetUserId || '');
+      if (targetUserId && (!currentUserId || targetUserId !== currentUserId)) {
+        return;
+      }
+
       try {
         const local = liveKitService?.room?.localParticipant;
         if (local) {

@@ -25,21 +25,19 @@ $shadow-lg: 0 8px 16px rgba(0, 0, 0, 0.2);
   display: flex;
   overflow-x: auto;
   overflow-y: hidden;
-  gap: 12px;
+  gap: 10px;
   -webkit-overflow-scrolling: touch;
   scroll-snap-type: x mandatory;
-  padding: 10px;
+  padding: 8px;
 
-  /* Hide scrollbar for modern browsers */
-  -ms-overflow-style: none;  /* IE and Edge */
-  scrollbar-width: none;     /* Firefox */
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 .participant-thumbnails::-webkit-scrollbar {
-  display: none; /* Chrome, Safari */
+  display: none;
 }
 
-/* ✅ Responsive layout for mobile */
 @media (max-width: 768px) {
   .participant-thumbnails {
     flex-direction: row;
@@ -59,62 +57,46 @@ $shadow-lg: 0 8px 16px rgba(0, 0, 0, 0.2);
 
 .participant-thumbnail {
   position: relative;
-  flex: 0 0 auto; // ✅ Prevent shrinking - maintain size
+  flex: 0 0 auto;
   scroll-snap-align: start;
-  width: 25vw; // Even bigger for better visibility
-  height: 20vw; // Increased height for better aspect ratio
-  min-width: 160px; // Bigger minimum size
-  min-height: 140px; // Increased minimum height
-  max-width: 250px; // Bigger maximum size
-  max-height: 200px; // Increased maximum height
-  background: linear-gradient(135deg, $card-bg 0%, rgba($primary-blue, 0.2) 100%);
-  border-radius: 12px;
+  width: 220px;
+  height: 142px;
+  min-width: 175px;
+  min-height: 118px;
+  max-width: 260px;
+  max-height: 180px;
+  background: $dark-bg;
+  border-radius: 10px;
   overflow: hidden;
   cursor: pointer;
-  transition: all 0.3s ease;
-  border: 2px solid transparent;
-  box-shadow: $shadow-md;
-  
-  // ✅ DESKTOP ONLY: Add beautiful padding and border-radius
-  @media (min-width: 769px) {
-    padding: 8px 0; // 8px top and bottom padding for desktop only
-    border-radius: 16px; // Curved corners for desktop
-    margin: 4px 0; // Add space between thumbnail and container
-    max-height: calc(100% - 16px); // Ensure thumbnail fits within container with padding
-    box-sizing: border-box; // Include padding in height calculation
-  }
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  border: 2px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 
   &:hover {
-    transform: translateY(-4px);
-    box-shadow: $shadow-lg;
-    border-color: rgba($primary-blue, 0.5);
+    transform: translateY(-2px);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+    border-color: rgba($primary-blue, 0.4);
+
+    .thumbnail-host-controls {
+      opacity: 1;
+      pointer-events: auto;
+    }
   }
 
   &.speaking {
     border-color: $success-green;
-    box-shadow: 0 0 0 3px rgba($success-green, 0.4), $shadow-lg;
-    animation: pulse-speaking-glow 1.5s ease-in-out infinite;
-    position: relative;
-    
-    // Add pulsing background glow
-    &::before {
-      content: '';
-      position: absolute;
-      top: -4px;
-      left: -4px;
-      right: -4px;
-      bottom: -4px;
-      background: radial-gradient(circle, rgba($success-green, 0.3) 0%, transparent 70%);
-      border-radius: 14px;
-      animation: glow-pulse 1.5s ease-in-out infinite;
-      z-index: -1;
-      pointer-events: none;
-    }
+    box-shadow: 0 0 0 2px rgba($success-green, 0.35), 0 4px 12px rgba(0, 0, 0, 0.3);
   }
 
-  &.hand-raised {
+  &.hand-raised-border {
     border-color: $warning-orange;
-    box-shadow: 0 0 0 3px rgba($warning-orange, 0.3), $shadow-lg;
+    box-shadow: 0 0 0 2px rgba($warning-orange, 0.3), 0 4px 12px rgba(0, 0, 0, 0.3);
+  }
+
+  &.selected {
+    border-color: $primary-blue;
+    box-shadow: 0 0 0 2px rgba($primary-blue, 0.4), 0 4px 12px rgba(0, 0, 0, 0.3);
   }
 
   &.shake-once {
@@ -131,8 +113,8 @@ $shadow-lg: 0 8px 16px rgba(0, 0, 0, 0.2);
   .thumbnail-video {
     width: 100%;
     height: 100%;
-    object-fit: contain; // Show original video without zooming/cropping
-    object-position: center; // Center the video content
+    object-fit: cover;
+    object-position: center;
   }
 
   .thumbnail-avatar {
@@ -151,33 +133,127 @@ $shadow-lg: 0 8px 16px rgba(0, 0, 0, 0.2);
   }
 
   .avatar-placeholder {
-    width: 50px;
-    height: 50px;
+    width: 48px;
+    height: 48px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.2);
+    background: rgba(255, 255, 255, 0.15);
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 24px;
+    font-size: 22px;
     font-weight: 600;
     color: $text-primary;
     backdrop-filter: blur(10px);
   }
 
+  // Host controls overlay
+  .thumbnail-host-controls {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: flex;
+    gap: 4px;
+    padding: 5px;
+    z-index: 20;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+    background: linear-gradient(135deg, rgba(0,0,0,0.5) 0%, transparent 100%);
+    border-radius: 0 10px 0 8px;
+  }
+
+  .ctrl-btn {
+    width: 26px;
+    height: 26px;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    transition: transform 0.12s ease, background 0.12s ease;
+    backdrop-filter: blur(4px);
+
+    &:hover {
+      transform: scale(1.12);
+    }
+    &:active {
+      transform: scale(0.95);
+    }
+  }
+
+  .ctrl-lower-hand {
+    background: rgba($warning-orange, 0.85);
+    &:hover { background: $warning-orange; }
+  }
+  .ctrl-mute {
+    background: rgba(#f97316, 0.85);
+    &:hover { background: #f97316; }
+  }
+  .ctrl-camera {
+    background: rgba($primary-purple, 0.85);
+    &:hover { background: $primary-purple; }
+  }
+  .ctrl-kick {
+    background: rgba($danger-red, 0.85);
+    &:hover { background: $danger-red; }
+  }
+
+  // Hand raise badge
+  .hand-badge {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: rgba($warning-orange, 0.9);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 15;
+    animation: pulse-hand-badge 2s ease-in-out infinite;
+    box-shadow: 0 1px 6px rgba($warning-orange, 0.4);
+  }
+
+  // Whiteboard badge
+  .whiteboard-badge {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: rgba($primary-purple, 0.9);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 15;
+    box-shadow: 0 1px 6px rgba($primary-purple, 0.4);
+  }
+
+  // Bottom info bar
   .thumbnail-info {
     position: absolute;
     bottom: 0;
     left: 0;
     right: 0;
-    padding: 8px;
-    background: linear-gradient(to top, rgba(0, 0, 0, 0.8), transparent);
+    padding: 6px 8px;
+    background: linear-gradient(to top, rgba(0, 0, 0, 0.75) 0%, rgba(0, 0, 0, 0.3) 70%, transparent 100%);
+  }
+
+  .thumbnail-info-row {
     display: flex;
-    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
     gap: 4px;
   }
 
   .participant-name {
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 500;
     color: $text-primary;
     white-space: nowrap;
@@ -185,100 +261,75 @@ $shadow-lg: 0 8px 16px rgba(0, 0, 0, 0.2);
     text-overflow: ellipsis;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .name-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .host-badge {
     background: linear-gradient(135deg, $primary-blue, $primary-purple);
     color: $text-primary;
-    font-size: 9px;
+    font-size: 8px;
     font-weight: 700;
-    padding: 2px 6px;
-    border-radius: 4px;
+    padding: 1px 5px;
+    border-radius: 3px;
     letter-spacing: 0.5px;
+    flex-shrink: 0;
   }
 
   .thumbnail-indicators {
     display: flex;
-    gap: 4px;
+    gap: 3px;
     align-items: center;
+    flex-shrink: 0;
   }
 
   .indicator {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 3px 6px;
-    border-radius: 6px;
-    font-size: 10px;
-    backdrop-filter: blur(10px);
+    padding: 2px 4px;
+    border-radius: 4px;
+    backdrop-filter: blur(8px);
 
     &.mic-off {
-      background: rgba($danger-red, 0.8);
+      background: rgba($danger-red, 0.75);
       color: $text-primary;
-      
-      svg {
-        width: 12px;
-        height: 12px;
-      }
     }
 
-  &.hand-raised {
-    background: rgba($warning-orange, 0.8);
-    font-size: 12px;
-    animation: wave-hand 1s ease-in-out infinite;
-    color: #3b82f6;
-    font-size: 18px;
-    position: absolute;
-    top: 4px;
-    right: 6px;
-    z-index: 10;
-    animation: pulse-hand 1s infinite ease-in-out;
-  }
+    &.camera-off {
+      background: rgba($danger-red, 0.75);
+      color: $text-primary;
+    }
 
     &.screen-sharing {
-      background: rgba($primary-blue, 0.9);
+      background: rgba($primary-blue, 0.8);
       color: $text-primary;
-      
-      svg {
-        width: 14px;
-        height: 14px;
-      }
     }
 
     &.speaking-wave {
-      background: rgba($success-green, 0.8);
+      background: rgba($success-green, 0.75);
       display: flex;
-      gap: 2px;
-      padding: 4px 6px;
+      gap: 1.5px;
+      padding: 3px 5px;
     }
   }
 
   .wave-bar {
     width: 2px;
-    height: 8px;
+    height: 7px;
     background: $text-primary;
-    border-radius: 2px;
+    border-radius: 1px;
     animation: wave-animation 1s ease-in-out infinite;
 
-    &:nth-child(1) {
-      animation-delay: 0s;
-    }
-
-    &:nth-child(2) {
-      animation-delay: 0.2s;
-    }
-
-    &:nth-child(3) {
-      animation-delay: 0.4s;
-    }
-  }
-
-  // ✅ Kick/Remove button styling
-  .kick-button {
-    &:hover {
-      background-color: #dc2626 !important;
-    }
+    &:nth-child(1) { animation-delay: 0s; }
+    &:nth-child(2) { animation-delay: 0.2s; }
+    &:nth-child(3) { animation-delay: 0.4s; }
   }
 }
 
@@ -310,24 +361,12 @@ $shadow-lg: 0 8px 16px rgba(0, 0, 0, 0.2);
   }
 }
 
-@keyframes wave-hand {
-  0%, 100% {
-    transform: rotate(0deg);
-  }
-  25% {
-    transform: rotate(-10deg);
-  }
-  75% {
-    transform: rotate(10deg);
-  }
-}
-
 @keyframes wave-animation {
   0%, 100% {
-    height: 6px;
+    height: 5px;
   }
   50% {
-    height: 12px;
+    height: 11px;
   }
 }
 
@@ -336,40 +375,27 @@ $shadow-lg: 0 8px 16px rgba(0, 0, 0, 0.2);
     transform: translateX(0);
   }
   10%, 30%, 50%, 70%, 90% {
-    transform: translateX(-4px) rotate(-1deg);
+    transform: translateX(-3px) rotate(-0.5deg);
   }
   20%, 40%, 60%, 80% {
-    transform: translateX(4px) rotate(1deg);
+    transform: translateX(3px) rotate(0.5deg);
   }
 }
 
-/* ✋ Hand Raise Animations */
-.hand-raised-shake {
-  animation: shake-continuous 0.6s ease-in-out infinite;
+@keyframes pulse-hand-badge {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.08); opacity: 0.85; }
 }
 
 .shake-once {
   animation: shake-once 0.4s ease-in-out;
 }
 
-@keyframes shake-continuous {
+@keyframes shake-once {
   0%, 100% { transform: translate(0, 0); }
   25% { transform: translate(-2px, 0); }
   50% { transform: translate(2px, 0); }
   75% { transform: translate(-2px, 0); }
-}
-
-@keyframes shake-once {
-  0%, 100% { transform: translate(0, 0); }
-  25% { transform: translate(-3px, 0); }
-  50% { transform: translate(3px, 0); }
-  75% { transform: translate(-3px, 0); }
-}
-
-@keyframes pulse-hand {
-  0% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(1.2); opacity: 0.7; }
-  100% { transform: scale(1); opacity: 1; }
 }
 
 // ========================================
@@ -1191,51 +1217,67 @@ $shadow-lg: 0 8px 16px rgba(0, 0, 0, 0.2);
 
 @media (max-width: 768px) {
   .participant-thumbnail {
-    width: 30vw; // Even bigger for mobile
-    height: 24vw; // Increased height for better aspect ratio
-    min-width: 140px; // Bigger minimum size for mobile
-    min-height: 120px; // Increased minimum height for mobile
-    max-width: 220px; // Bigger maximum size for mobile
-    max-height: 180px; // Increased maximum height for mobile
-    padding: 0; // ✅ MOBILE: Remove desktop padding for mobile
-    border-radius: 12px; // Keep original border-radius for mobile
-    margin: 0; // Remove desktop margins for mobile
+    width: 165px;
+    height: 116px;
+    min-width: 140px;
+    min-height: 100px;
+    max-width: 190px;
+    max-height: 132px;
+    border-radius: 8px;
 
     .participant-name {
-      font-size: 11px;
+      font-size: 10px;
     }
 
     .host-badge {
-      font-size: 8px;
+      font-size: 7px;
       padding: 1px 4px;
     }
 
     .avatar-placeholder {
-      width: 40px;
-      height: 40px;
-      font-size: 18px;
+      width: 36px;
+      height: 36px;
+      font-size: 16px;
+    }
+
+    .ctrl-btn {
+      width: 22px;
+      height: 22px;
+
+      svg {
+        width: 11px;
+        height: 11px;
+      }
+    }
+
+    .hand-badge {
+      width: 18px;
+      height: 18px;
+
+      svg {
+        width: 10px;
+        height: 10px;
+      }
     }
   }
 }
 
 @media (max-width: 480px) {
   .participant-thumbnail {
-    width: 35vw; // Even bigger for small mobile
-    height: 28vw; // Increased height for better aspect ratio
-    min-width: 120px; // Bigger minimum size for small mobile
-    min-height: 100px; // Increased minimum height for small mobile
-    max-width: 180px; // Bigger maximum size for small mobile
-    max-height: 150px; // Increased maximum height for small mobile
-    padding: 0; // ✅ MOBILE: Remove desktop padding for small mobile
-    border-radius: 12px; // Keep original border-radius for small mobile
-    margin: 0; // Remove desktop margins for small mobile
+    width: 145px;
+    height: 104px;
+    min-width: 120px;
+    min-height: 88px;
+    max-width: 170px;
+    max-height: 120px;
+    border-radius: 8px;
 
     .participant-name {
-      font-size: 10px;
+      font-size: 9px;
     }
 
     .thumbnail-info {
-      padding: 6px;
+      padding: 4px 6px;
     }
   }
 }

@@ -20,7 +20,7 @@ export default function Document() {
         <meta name="format-detection" content="telephone=no" />
         
         {/* Security headers for media access */}
-        <meta httpEquiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=()" />
+        <meta httpEquiv="Permissions-Policy" content="camera=(self), microphone=(self), geolocation=()" />
         
         {/* Preconnect to external domains for better performance */}
         <link rel="preconnect" href="https://fonts.googleapis.com" />

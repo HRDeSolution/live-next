@@ -8,6 +8,12 @@ export const CREATE_LIVEKIT_TOKEN = gql`
   }
 `;
 
+export const REQUEST_VIDEO_PUBLISH_SLOT = gql`
+  mutation RequestVideoPublishSlot($meetingId: String!, $identity: String!) {
+    requestVideoPublishSlot(meetingId: $meetingId, identity: $identity)
+  }
+`;
+
 export const END_LIVEKIT_ROOM = gql`
   mutation EndLivekitRoom($meetingId: String!) {
     endLivekitRoom(meetingId: $meetingId) {

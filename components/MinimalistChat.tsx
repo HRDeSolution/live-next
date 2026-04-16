@@ -459,7 +459,7 @@ const MinimalistChat: React.FC<MinimalistChatProps> = ({
           // 2. OR message truly belongs to participant (exact userId match)
           // IMPORTANT: Use strict === true check to avoid truthy values
           const isActuallyHost = isHost === true;
-          const canDelete = isActuallyHost ? true : (hasValidIds && isOwnMessage);
+          const canDelete = isActuallyHost || isOwnMessage;
           
           return (
             <div

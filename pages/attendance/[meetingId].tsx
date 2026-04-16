@@ -186,7 +186,9 @@ const AttendancePage: React.FC = () => {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
-      minute: '2-digit'
+      minute: '2-digit',
+      hour12: false,
+      timeZone: 'Asia/Seoul',
     });
   };
 
@@ -214,128 +216,97 @@ const AttendancePage: React.FC = () => {
     }
   };
 
-  // ✅ Calculate actual attendance duration from joinedAt and leftAt times
-  // CRITICAL: Always calculate from participant's joinedAt/leftAt ONLY - never use sessions or totalTime
+  // ✅ Calculate attendance duration with session-safe fallback order
   const calculateParticipantDuration = (participant: ParticipantAttendance): number => {
     const aggregatedDuration = (participant as Partial<AggregatedParticipantAttendance>).aggregatedDurationSec;
     if (typeof aggregatedDuration === 'number' && aggregatedDuration >= 0) {
-      return aggregatedDuration;
+      return Math.round(aggregatedDuration);
     }
-    // ENFORCE: We ONLY use participant.joinedAt and participant.leftAt - nothing else!
-    // Sessions and totalTime are often incorrect, so we completely ignore them
-    
-    if (!participant.joinedAt) {
-      return 0;
+
+    const parseDateTime = (value: string | number | Date | null | undefined): number | null => {
+      if (value === null || value === undefined) return null;
+
+      if (typeof value === 'number') {
+        return Number.isFinite(value) ? value : null;
+      }
+
+      if (value instanceof Date) {
+        const time = value.getTime();
+        return Number.isFinite(time) ? time : null;
+      }
+
+      if (typeof value === 'string') {
+        if (/^\d+$/.test(value)) {
+          const numeric = parseInt(value, 10);
+          return Number.isFinite(numeric) ? numeric : null;
+        }
+
+        const parsed = Date.parse(value);
+        return Number.isNaN(parsed) ? null : parsed;
+      }
+
+      const fallback = Date.parse(value as unknown as string);
+      return Number.isNaN(fallback) ? null : fallback;
+    };
+
+    const joinedAtMs = parseDateTime(participant.joinedAt);
+    let leftAtMs = parseDateTime(participant.leftAt);
+
+    if (!leftAtMs) {
+      if (meeting?.status === 'ENDED' || meeting?.status === 'END') {
+        leftAtMs = parseDateTime(meeting?.endedAt);
+      } else if (meeting?.status === 'LIVE' || meeting?.status === 'STARTED') {
+        leftAtMs = Date.now();
+      }
     }
-    
-    try {
-      // Parse joinedAt - handle both ISO strings and numeric timestamps (string or number)
-      let joinTime: number;
-      
-      if (typeof participant.joinedAt === 'number') {
-        // Already a timestamp in milliseconds
-        joinTime = participant.joinedAt;
-      } else if (typeof participant.joinedAt === 'string') {
-        // Check if it's a numeric string (timestamp)
-        if (/^\d+$/.test(participant.joinedAt)) {
-          // It's a numeric string timestamp
-          joinTime = parseInt(participant.joinedAt, 10);
-        } else {
-          // It's an ISO date string
-          joinTime = new Date(participant.joinedAt).getTime();
-        }
-      } else {
-        // Try to parse as date
-        joinTime = new Date(participant.joinedAt).getTime();
-      }
-      
-      // Validate joinTime
-      if (isNaN(joinTime) || joinTime <= 0) {
-        return 0;
-      }
-      
-      // Determine leftTime - MUST have a valid leftAt or meeting.endedAt
-      let leftTime: number | null = null;
-      
-      // Helper function to parse date/timestamp
-      const parseDateTime = (value: string | number | Date | null | undefined): number | null => {
-        if (!value) return null;
-        
-        if (typeof value === 'number') {
-          return value; // Already a timestamp
-        }
-        
-        if (typeof value === 'string') {
-          // Check if it's a numeric string (timestamp)
-          if (/^\d+$/.test(value)) {
-            return parseInt(value, 10); // Parse as timestamp
+
+    let durationFromTimeline = 0;
+    if (joinedAtMs && leftAtMs && leftAtMs > joinedAtMs) {
+      durationFromTimeline = Math.floor((leftAtMs - joinedAtMs) / 1000);
+    }
+
+    const sessionsDuration = Array.isArray(participant.sessions)
+      ? participant.sessions.reduce((acc, session) => {
+          if (!session) return acc;
+
+          if (typeof session.durationSec === 'number' && session.durationSec > 0) {
+            return acc + session.durationSec;
           }
-          // Otherwise parse as ISO date string
-          const parsed = new Date(value).getTime();
-          return !isNaN(parsed) && parsed > 0 ? parsed : null;
-        }
-        
-        // If it's a Date object
-        if (value instanceof Date) {
-          return value.getTime();
-        }
-        
-        // Try generic Date parsing
-        const parsed = new Date(value as any).getTime();
-        return !isNaN(parsed) && parsed > 0 ? parsed : null;
-      };
-      
-      // PRIORITY 1: Use participant.leftAt (MOST ACCURATE - always use this if available)
-      if (participant.leftAt) {
-        const parsedLeftTime = parseDateTime(participant.leftAt);
-        if (parsedLeftTime !== null) {
-          leftTime = parsedLeftTime;
-        }
-      }
-      
-      // PRIORITY 2: If no leftAt and meeting has ended, use meeting.endedAt
-      if (!leftTime && meeting && (meeting.status === 'ENDED' || meeting.status === 'END') && meeting.endedAt) {
-        const parsedEndTime = parseDateTime(meeting.endedAt);
-        if (parsedEndTime !== null) {
-          leftTime = parsedEndTime;
-        }
-      }
-      
-      // PRIORITY 3: Only use current time if meeting is still ongoing (LIVE/STARTED)
-      // NEVER use Date.now() for ended meetings
-      if (!leftTime && meeting && meeting.status !== 'ENDED' && meeting.status !== 'END') {
-        leftTime = Date.now();
-      }
-      
-      // If we don't have a valid leftTime, return 0
-      if (leftTime === null || leftTime <= 0) {
-        return 0;
-      }
-      
-      // Validate leftTime is after joinTime
-      if (leftTime < joinTime) {
-        return 0;
-      }
-      
-      // Calculate duration in seconds
-      const duration = Math.floor((leftTime - joinTime) / 1000);
-      
-      // Validate duration is reasonable (0 to 24 hours)
-      if (duration < 0 || duration >= 86400) {
-        return 0;
-      }
-      
-      return duration;
-      
-    } catch (error) {
-      // Silently return 0 on error
+
+          const sessionJoin = parseDateTime(session.joinedAt);
+          const sessionLeft = parseDateTime(session.leftAt);
+          if (sessionJoin && sessionLeft && sessionLeft > sessionJoin) {
+            return acc + Math.floor((sessionLeft - sessionJoin) / 1000);
+          }
+
+          return acc;
+        }, 0)
+      : 0;
+
+    const reportedTotal =
+      typeof participant.totalTime === 'number' && participant.totalTime >= 0
+        ? participant.totalTime
+        : 0;
+
+    // Prefer true attended time from sessions, then reported total, and only
+    // fall back to first-join/last-leave timeline when session data is missing.
+    let resolvedDuration = 0;
+    if (sessionsDuration > 0) {
+      resolvedDuration = sessionsDuration;
+    } else if (reportedTotal > 0) {
+      resolvedDuration = reportedTotal;
+    } else {
+      resolvedDuration = durationFromTimeline;
+    }
+    if (!Number.isFinite(resolvedDuration)) {
       return 0;
     }
-    
-    // NOTE: We completely ignore sessions and totalTime as they are often incorrect
-    // The calculation above from joinedAt/leftAt is the ONLY reliable source
-    // If we reach here, it means we couldn't calculate (missing data)
-    return 0;
+
+    if (resolvedDuration > 86400) {
+      resolvedDuration = 86400;
+    }
+
+    return Math.max(0, Math.floor(resolvedDuration));
   };
 
   // ✅ Helper: Get capped attendance time (never exceeds total meeting duration)
@@ -413,17 +384,14 @@ const AttendancePage: React.FC = () => {
     };
 
     const getAggregationKey = (participant: ParticipantAttendance) => {
-      // Priority 1: Use userId (most reliable for registered users)
       if (participant.userId && String(participant.userId).trim()) {
         return `user:${String(participant.userId)}`;
       }
       
-      // Priority 2: Use email (reliable for registered users)
       if (participant.email && participant.email.trim()) {
         return `email:${participant.email.toLowerCase().trim()}`;
       }
       
-      // Priority 3: Use firstName + lastName combination
       if (participant.firstName || participant.lastName) {
         const firstName = (participant.firstName || '').toLowerCase().trim();
         const lastName = (participant.lastName || '').toLowerCase().trim();
@@ -432,32 +400,52 @@ const AttendancePage: React.FC = () => {
         }
       }
       
-      // Priority 4: Use displayName (may not be unique)
       if (participant.displayName && participant.displayName.trim()) {
         return `display:${participant.displayName.toLowerCase().trim()}`;
       }
       
-      // Priority 5: Fall back to _id (guaranteed unique, prevents incorrect merging)
       return `id:${participant._id}`;
     };
 
     const aggregator = new Map<string, AggregatedParticipantAttendance>();
+    const userIdToKey = new Map<string, string>();
+    const displayNameToKey = new Map<string, string>();
 
     attendance.participants.forEach((participant, index) => {
       try {
-        // Validate participant has minimum required data
         if (!participant || !participant._id) {
           console.warn(`[Attendance] Skipping invalid participant at index ${index}: missing _id`);
           return;
         }
 
-        const key = getAggregationKey(participant);
+        let key = getAggregationKey(participant);
+
+        // Cross-reference: if this record has no userId but matches an existing
+        // record by displayName that DOES have a userId, merge into that entry
+        const displayLower = (participant.displayName || '').toLowerCase().trim();
+        if (participant.userId && String(participant.userId).trim()) {
+          userIdToKey.set(String(participant.userId), key);
+          if (displayLower) displayNameToKey.set(displayLower, key);
+        } else if (displayLower && displayNameToKey.has(displayLower)) {
+          key = displayNameToKey.get(displayLower)!;
+        }
+        // Reverse: if an existing non-userId entry matches this userId entry by displayName
+        if (participant.userId && displayLower) {
+          const displayKey = `display:${displayLower}`;
+          if (aggregator.has(displayKey) && !aggregator.has(key)) {
+            const existingEntry = aggregator.get(displayKey)!;
+            aggregator.delete(displayKey);
+            aggregator.set(key, existingEntry);
+          }
+        }
+
         const sessionDuration = calculateParticipantDuration(participant);
         const participantSessions = participant.sessions ? [...participant.sessions] : [];
 
         if (!aggregator.has(key)) {
           const initialEntry: AggregatedParticipantAttendance = {
             ...participant,
+            userId: participant.userId || undefined,
             aggregatedDurationSec: Math.max(sessionDuration, 0),
             aggregatedRecords: [participant],
             totalTime: Math.max(sessionDuration, 0),
@@ -475,10 +463,13 @@ const AttendancePage: React.FC = () => {
         existing.sessions = participantSessions.length
           ? [...(existing.sessions || []), ...participantSessions]
           : existing.sessions;
+        // Prefer the record that has a userId
+        if (!existing.userId && participant.userId) {
+          existing.userId = participant.userId;
+        }
       } catch (error) {
         console.error(`[Attendance] Error processing participant at index ${index}:`, error);
         console.error('[Attendance] Participant data:', participant);
-        // Continue processing other participants instead of failing completely
       }
     });
 
@@ -1071,8 +1062,8 @@ const AttendancePage: React.FC = () => {
                   padding: '15px',
                   borderRadius: '8px'
                 }}>
-                  {attendance?.participants
-                    .filter(p => p._id !== selectedParticipant._id)
+                  {aggregatedParticipants
+                    .filter(p => p._id !== selectedParticipant._id && p.userId !== selectedParticipant.userId)
                     .map((participant, index) => {
                       const totalMeetingDuration = getTotalMeetingDuration();
                       // ✅ FIX: Calculate actual attendance duration from joinedAt/leftAt times
@@ -1086,7 +1077,7 @@ const AttendancePage: React.FC = () => {
                           justifyContent: 'space-between',
                           alignItems: 'center',
                           padding: '8px 0',
-                          borderBottom: index < (attendance?.participants.length || 0) - 2 ? '1px solid #dee2e6' : 'none'
+                          borderBottom: index < (aggregatedParticipants.length || 0) - 2 ? '1px solid #dee2e6' : 'none'
                         }}>
                           <div>
                             <div style={{ fontWeight: '500' }}>{participant.displayName}</div>

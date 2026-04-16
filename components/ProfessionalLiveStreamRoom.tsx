@@ -31,6 +31,7 @@ import {
   REMOVE_PARTICIPANT,
   HOST_LOWER_HAND,
 } from '../apollo/livestream/mutations';
+import { REQUEST_VIDEO_PUBLISH_SLOT } from '../apollo/livekit/mutations';
 import ParticipantView from './ParticipantView';
 import ChatView from './ChatView';
 import WebSocketChatView from './WebSocketChatView';
@@ -652,7 +653,7 @@ const ProfessionalLiveStreamRoom: React.FC<ProfessionalLiveStreamRoomProps> = me
   }, [isRecording, recordingStartTime]);
   
   // GraphQL Queries
-  const { data: meetingData, loading: meetingLoading, error: meetingError, refetch: refetchMeeting } = useQuery(GET_MEETING_BY_ID, {
+  const { data: meetingData, loading: meetingLoading, error: meetingError, refetch: refetchMeeting } = useQuery<{ getMeetingById: { _id: string; title: string; status: string; inviteCode: string; isPrivate: boolean; isLocked: boolean; scheduledFor: string; actualStartAt: string; endedAt: string; durationMin: number; participantCount: number; hostId: string; currentHostId: string; createdAt: string; updatedAt: string } }>(GET_MEETING_BY_ID, {
     variables: { meetingId: actualMeetingId },
     skip: !actualMeetingId,
     pollInterval: 30000, // PERFORMANCE FIX: Reduced from 2s to 30s - WebSocket handles real-time updates
@@ -670,9 +671,12 @@ const ProfessionalLiveStreamRoom: React.FC<ProfessionalLiveStreamRoomProps> = me
     notifyOnNetworkStatusChange: false
   });
 
+  const isHostForWaitingRoom = currentUser && meetingData?.getMeetingById && 
+    (meetingData.getMeetingById.hostId === currentUser._id || meetingData.getMeetingById.hostId === currentUser.id);
+
   const { data: waitingData, loading: waitingLoading, error: waitingError } = useQuery(GET_WAITING_PARTICIPANTS, {
     variables: { meetingId: actualMeetingId },
-    skip: !actualMeetingId || !isAuth,
+    skip: !actualMeetingId || !isAuth || !isHostForWaitingRoom,
     pollInterval: 20000, // PERFORMANCE FIX: Reduced from 2s to 20s - WebSocket handles waiting room updates
     errorPolicy: 'ignore',
     fetchPolicy: 'cache-first', // PERFORMANCE FIX: Changed to reduce redundant requests
@@ -798,7 +802,7 @@ const meetingCurrentHostId = normalizeId(meeting?.currentHostId) || normalizeId(
 const isCurrentHostById = meetingCurrentHostId ? userIdentifierValues.includes(meetingCurrentHostId) : false;
 // Strict host check - must be actual meeting host, not just system admin/tutor
 // Only show Active Students to actual meeting hosts
-const isHost = currentParticipant?.role === 'HOST' || role === 'HOST' || isCurrentHostById;
+const isHost = currentParticipant?.role === 'HOST' || isCurrentHostById;
 
 // For recording, ONLY allow the actual meeting host (not system admins)
 const isMeetingHost = currentParticipant?.role === 'HOST' || isCurrentHostById;
@@ -931,6 +935,7 @@ const handleWhiteboardToggle = useCallback(() => {
   const [forceCameraOffMutation] = useMutation(FORCE_CAMERA_OFF);
   const [transferHost] = useMutation(TRANSFER_HOST);
   const [removeParticipant] = useMutation(REMOVE_PARTICIPANT);
+  const [requestVideoPublishSlot] = useMutation(REQUEST_VIDEO_PUBLISH_SLOT);
   
   // Hand raise status update callback - WebSocket handles backend updates
   const handleHandRaiseStatusChange = useCallback(async (participantId: string, isRaised: boolean) => {
@@ -1169,7 +1174,7 @@ const handleWhiteboardToggle = useCallback(() => {
       // toast - centered at top of screen
       try {
         const toast = document.createElement('div');
-        toast.textContent = `${data.displayName}님이 손을 들었습니다 ✋`;
+        toast.textContent = `${data.displayName}님이 손을 들었습니다`;
         Object.assign(toast.style, {
           position:'fixed', top:'20px', left:'50%', transform:'translateX(-50%)', 
           background:'#3b82f6', color:'#fff',
@@ -2965,14 +2970,51 @@ const handleWhiteboardToggle = useCallback(() => {
   const handleCameraToggle = async () => {
     const local = liveKitService?.room?.localParticipant;
     if (!local) {
-      // Fallback: just toggle state if not connected
       setCameraEnabled(!cameraEnabled);
       return;
     }
 
     try {
-      // ✅ Directly control LiveKit track
       const currentState = local.isCameraEnabled;
+      if (!currentState && !isHost) {
+        const identity = currentUser?._id || currentUser?.id;
+        if (!identity || !actualMeetingId) {
+          await Swal.fire({
+            icon: 'error',
+            title: '카메라 오류',
+            text: '카메라 요청에 필요한 정보를 확인할 수 없습니다.',
+            confirmButtonText: '확인'
+          });
+          return;
+        }
+
+        let slotResponse: any = null;
+        try {
+          const { data } = await requestVideoPublishSlot({
+            variables: {
+              meetingId: actualMeetingId,
+              identity,
+            },
+          });
+          const raw = (data as any)?.requestVideoPublishSlot;
+          slotResponse = raw ? JSON.parse(raw) : null;
+        } catch (slotError) {
+          slotResponse = null;
+        }
+
+        if (slotResponse && !slotResponse.success) {
+          await Swal.fire({
+            icon: 'info',
+            title: '잠시만 기다려 주세요',
+            text:
+              slotResponse.message ||
+              '현재 카메라 사용자가 많습니다. 잠시 후 다시 시도해 주세요.',
+            confirmButtonText: '확인',
+          });
+          return;
+        }
+      }
+
       await local.setCameraEnabled(!currentState);
       const newState = !currentState;
       
@@ -3442,6 +3484,7 @@ const handleWhiteboardToggle = useCallback(() => {
   };
 
   const handleForceMuteParticipant = useCallback(async (participantId: string) => {
+    console.log('[FORCE_MUTE] Sending mutation with participantId:', participantId, 'meetingId:', actualMeetingId);
     try {
       const result = await forceMuteMutation({
         variables: {
@@ -3453,11 +3496,18 @@ const handleWhiteboardToggle = useCallback(() => {
           },
         },
       });
+      console.log('[FORCE_MUTE] Result:', JSON.stringify(result.data));
 
       if (!(result.data as any)?.forceMute?.success) {
         throw new Error((result.data as any)?.forceMute?.message || 'Failed to force mute participant');
       }
+
+      const message = (result.data as any)?.forceMute?.message || '';
+      if (message.includes('already') || message.includes('이미')) {
+        Swal.fire({ icon: 'info', title: '안내', text: message, timer: 2000, showConfirmButton: false });
+      }
     } catch (error: any) {
+      console.error('[FORCE_MUTE] Error:', error);
       Swal.fire({
         icon: 'error',
         title: '오류',
@@ -3481,6 +3531,11 @@ const handleWhiteboardToggle = useCallback(() => {
       if (!(result.data as any)?.forceCameraOff?.success) {
         throw new Error((result.data as any)?.forceCameraOff?.message || 'Failed to force camera off participant');
       }
+
+      const message = (result.data as any)?.forceCameraOff?.message || '';
+      if (message.includes('already') || message.includes('이미')) {
+        Swal.fire({ icon: 'info', title: '안내', text: message, timer: 2000, showConfirmButton: false });
+      }
     } catch (error: any) {
       Swal.fire({
         icon: 'error',
@@ -3489,6 +3544,166 @@ const handleWhiteboardToggle = useCallback(() => {
       });
     }
   }, [actualMeetingId, forceCameraOffMutation]);
+
+  const getBulkModerationTargets = useCallback(() => {
+    const currentUserId = String(currentUser?._id || currentUser?.id || '');
+    const uniqueTargets = new Map<string, { participantId: string; name: string }>();
+
+    participants.forEach((participant: any) => {
+      const participantId = String(participant?._id || '');
+      const participantUserId = String(getParticipantUserId(participant) || '');
+
+      if (!participantId) return;
+      if (participant.role === 'HOST' || participant.role === 'CO_HOST') return;
+      if (currentUserId && participantUserId && participantUserId === currentUserId) return;
+
+      if (!uniqueTargets.has(participantId)) {
+        uniqueTargets.set(participantId, {
+          participantId,
+          name: participant.displayName || '참가자',
+        });
+      }
+    });
+
+    return Array.from(uniqueTargets.values());
+  }, [participants, currentUser]);
+
+  const handleForceMuteAllParticipants = useCallback(async () => {
+    if (!actualMeetingId) return;
+
+    const targets = getBulkModerationTargets();
+    if (targets.length === 0) {
+      await Swal.fire({
+        icon: 'info',
+        title: '안내',
+        text: '제어할 참가자가 없습니다.',
+      });
+      return;
+    }
+
+    const confirmation = await Swal.fire({
+      icon: 'warning',
+      title: '전체 마이크 음소거',
+      text: `참가자 ${targets.length}명의 마이크를 음소거하시겠습니까?`,
+      showCancelButton: true,
+      confirmButtonText: '전체 음소거',
+      cancelButtonText: '취소',
+      confirmButtonColor: '#f97316',
+    });
+
+    if (!confirmation.isConfirmed) return;
+
+    const results = await Promise.allSettled(
+      targets.map((target) =>
+        forceMuteMutation({
+          variables: {
+            input: {
+              meetingId: actualMeetingId,
+              participantId: target.participantId,
+              track: 'MIC',
+              reason: 'Muted by host',
+            },
+          },
+        }),
+      ),
+    );
+
+    let mutedCount = 0;
+    let alreadyMutedCount = 0;
+    let failedCount = 0;
+
+    results.forEach((result) => {
+      if (result.status === 'fulfilled') {
+        const payload = (result.value.data as any)?.forceMute;
+        if (payload?.success) {
+          const message = String(payload?.message || '');
+          if (message.includes('already') || message.includes('이미')) {
+            alreadyMutedCount += 1;
+          } else {
+            mutedCount += 1;
+          }
+        } else {
+          failedCount += 1;
+        }
+      } else {
+        failedCount += 1;
+      }
+    });
+
+    await Swal.fire({
+      icon: failedCount > 0 ? 'warning' : 'success',
+      title: '전체 마이크 제어 완료',
+      text: `음소거 ${mutedCount}명, 이미 음소거 ${alreadyMutedCount}명${failedCount > 0 ? `, 실패 ${failedCount}명` : ''}`,
+    });
+  }, [actualMeetingId, forceMuteMutation, getBulkModerationTargets]);
+
+  const handleForceCameraOffAllParticipants = useCallback(async () => {
+    if (!actualMeetingId) return;
+
+    const targets = getBulkModerationTargets();
+    if (targets.length === 0) {
+      await Swal.fire({
+        icon: 'info',
+        title: '안내',
+        text: '제어할 참가자가 없습니다.',
+      });
+      return;
+    }
+
+    const confirmation = await Swal.fire({
+      icon: 'warning',
+      title: '전체 카메라 끄기',
+      text: `참가자 ${targets.length}명의 카메라를 끄시겠습니까?`,
+      showCancelButton: true,
+      confirmButtonText: '전체 카메라 끄기',
+      cancelButtonText: '취소',
+      confirmButtonColor: '#8b5cf6',
+    });
+
+    if (!confirmation.isConfirmed) return;
+
+    const results = await Promise.allSettled(
+      targets.map((target) =>
+        forceCameraOffMutation({
+          variables: {
+            input: {
+              meetingId: actualMeetingId,
+              participantId: target.participantId,
+              reason: 'Camera disabled by host',
+            },
+          },
+        }),
+      ),
+    );
+
+    let cameraOffCount = 0;
+    let alreadyOffCount = 0;
+    let failedCount = 0;
+
+    results.forEach((result) => {
+      if (result.status === 'fulfilled') {
+        const payload = (result.value.data as any)?.forceCameraOff;
+        if (payload?.success) {
+          const message = String(payload?.message || '');
+          if (message.includes('already') || message.includes('이미')) {
+            alreadyOffCount += 1;
+          } else {
+            cameraOffCount += 1;
+          }
+        } else {
+          failedCount += 1;
+        }
+      } else {
+        failedCount += 1;
+      }
+    });
+
+    await Swal.fire({
+      icon: failedCount > 0 ? 'warning' : 'success',
+      title: '전체 카메라 제어 완료',
+      text: `카메라 끄기 ${cameraOffCount}명, 이미 꺼짐 ${alreadyOffCount}명${failedCount > 0 ? `, 실패 ${failedCount}명` : ''}`,
+    });
+  }, [actualMeetingId, forceCameraOffMutation, getBulkModerationTargets]);
 
   // Ensure non-hosts default to chat tab and cannot access participants tab
   useEffect(() => {
@@ -3533,9 +3748,9 @@ const handleWhiteboardToggle = useCallback(() => {
           display: 'flex',
           justifyContent: 'center',
           alignItems: 'center',
-          height: viewportHeightValue,
-        backgroundColor: '#f8f9fa',
-        color: '#333'
+          height: '100dvh',
+        backgroundColor: '#0f172a',
+        color: '#e2e8f0'
       }}>
         <div style={{ textAlign: 'center' }}>
           <div style={{
@@ -3561,9 +3776,9 @@ const handleWhiteboardToggle = useCallback(() => {
         flexDirection: 'column',
           justifyContent: 'center',
           alignItems: 'center',
-          height: viewportHeightValue,
-        backgroundColor: '#f8f9fa',
-        color: '#333',
+          height: '100dvh',
+        backgroundColor: '#0f172a',
+        color: '#e2e8f0',
         textAlign: 'center',
         padding: '20px'
       }}>
@@ -3775,18 +3990,16 @@ const handleWhiteboardToggle = useCallback(() => {
           className={isVideoPlayerMode ? 'video-player-mode' : ''}
           style={{
             display: 'flex',
-            flexDirection: 'column', // Ensure column layout for proper structure
-            height: viewportHeightValue,
-            width: '100vw', // Use full viewport width
-            backgroundColor: isVideoPlayerMode ? '#000000' : '#ffffff',
-            color: isVideoPlayerMode ? '#ffffff' : '#333333',
+            flexDirection: 'column',
+            height: '100dvh',
+            maxHeight: '100dvh',
+            width: '100vw',
+            maxWidth: '100vw',
+            backgroundColor: isVideoPlayerMode ? '#000000' : '#0f172a',
+            color: isVideoPlayerMode ? '#ffffff' : '#e2e8f0',
             fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
             position: 'relative',
             overflow: 'hidden',
-            maxHeight: viewportHeightValue, // Ensure it doesn't exceed viewport
-            paddingBottom: isIOSPlatform ? 'env(safe-area-inset-bottom)' : undefined,
-            paddingTop: isIOSPlatform ? 'env(safe-area-inset-top)' : undefined,
-            // Video player mode styling
             ...(isVideoPlayerMode && {
               background: 'linear-gradient(135deg, #000000 0%, #1a1a2e 100%)'
             })
@@ -3844,12 +4057,9 @@ const handleWhiteboardToggle = useCallback(() => {
             flexDirection: 'column',
             position: 'relative',
             overflow: 'hidden',
-            // Reserve space for fixed header and bottom bar
-            paddingTop: isMobile ? '56px' : '70px',
-            // When controls are hidden in video player mode, extend to bottom (no padding)
-            paddingBottom: (isVideoPlayerMode && !showControls) 
-              ? '0px' 
-              : (isMobile ? '100px' : '80px'),
+            // Reserve space for fixed header
+            paddingTop: isMobile ? '52px' : '60px',
+            paddingBottom: '0px',
             minHeight: 0 // Allow flex item to shrink
           }}>
             {/* Mobile Picture-in-Picture Mode */}
@@ -3872,32 +4082,30 @@ const handleWhiteboardToggle = useCallback(() => {
               top: 0,
               left: 0,
               right: 0,
-              height: isMobile ? '56px' : '70px',
+              height: isMobile ? '52px' : '60px',
               backgroundColor: isVideoPlayerMode 
-                ? (showControls ? 'rgba(0, 0, 0, 0.8)' : 'rgba(0, 0, 0, 0)')
-                : '#ffffff',
+                ? (showControls ? 'rgba(15, 23, 42, 0.95)' : 'rgba(0, 0, 0, 0)')
+                : 'rgba(15, 23, 42, 0.98)',
               borderBottom: isVideoPlayerMode 
-                ? (showControls ? '1px solid rgba(255, 255, 255, 0.1)' : 'none')
-                : '1px solid #e5e7eb',
+                ? (showControls ? '1px solid rgba(255, 255, 255, 0.08)' : 'none')
+                : '1px solid rgba(255, 255, 255, 0.08)',
               display: (isMobile && isPiPVisible) ? 'none' : 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              padding: isMobile ? '0 12px' : '0 24px',
+              padding: isMobile ? '0 12px' : '0 20px',
               zIndex: 1000,
-              boxShadow: isVideoPlayerMode 
-                ? (showControls ? '0 2px 10px rgba(0,0,0,0.3)' : 'none')
-                : '0 1px 3px rgba(0,0,0,0.1)',
-              gap: isMobile ? '8px' : '16px',
+              boxShadow: '0 1px 8px rgba(0,0,0,0.3)',
+              gap: isMobile ? '8px' : '12px',
               transition: 'all 0.3s ease',
-              backdropFilter: isVideoPlayerMode && showControls ? 'blur(10px)' : 'none'
+              backdropFilter: 'blur(12px)'
             }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '8px' : '16px', flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '8px' : '12px', flex: 1, minWidth: 0 }}>
             <div style={{
-              width: isMobile ? '32px' : '44px',
-              height: isMobile ? '32px' : '44px',
+              width: isMobile ? '30px' : '36px',
+              height: isMobile ? '30px' : '36px',
               borderRadius: '8px',
-              backgroundColor: '#f3f4f6',
-              border: '2px solid #e5e7eb',
+              backgroundColor: 'rgba(255, 255, 255, 0.1)',
+              border: '1px solid rgba(255, 255, 255, 0.15)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -3911,15 +4119,16 @@ const handleWhiteboardToggle = useCallback(() => {
                   width: '100%',
                   height: '100%',
                   objectFit: 'contain',
-                  padding: '2px'
+                  padding: '2px',
+                  filter: 'brightness(0) invert(1)'
                 }}
               />
             </div>
           <div style={{ minWidth: 0, overflow: 'hidden' }}>
               <div style={{ 
-                fontSize: isMobile ? '14px' : '20px', 
+                fontSize: isMobile ? '13px' : '16px', 
                 fontWeight: '600', 
-                color: isVideoPlayerMode ? '#ffffff' : '#111827',
+                color: '#f1f5f9',
                 lineHeight: 1.2,
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
@@ -3928,16 +4137,17 @@ const handleWhiteboardToggle = useCallback(() => {
               {isMobile ? (meeting?.title || 'Demo Meeting').substring(0, 15) : (meeting?.title || 'Demo Meeting')}
             </div>
               <div style={{ 
-                fontSize: isMobile ? '11px' : '14px', 
-                color: isVideoPlayerMode ? 'rgba(255, 255, 255, 0.7)' : '#6b7280',
-                whiteSpace: 'nowrap'
+                fontSize: isMobile ? '10px' : '12px', 
+                color: 'rgba(148, 163, 184, 0.8)',
+                whiteSpace: 'nowrap',
+                letterSpacing: '0.5px'
               }}>
                 {isMobile ? (meeting?.inviteCode || actualMeetingId).substring(0, 8) : `Code: ${meeting?.inviteCode || actualMeetingId}`}
             </div>
           </div>
             </div>
 
-            <div style={{ display: 'flex', gap: isMobile ? '4px' : '12px', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: isMobile ? '4px' : '8px', alignItems: 'center' }}>
             {/* Video Player Mode Toggle */}
             <button
               onClick={(e) => {
@@ -3951,27 +4161,25 @@ const handleWhiteboardToggle = useCallback(() => {
                 setIsVideoPlayerMode(!isVideoPlayerMode);
               }}
               style={{
-                width: isMobile ? '36px' : '44px',
-                height: isMobile ? '36px' : '44px',
+                width: isMobile ? '32px' : '36px',
+                height: isMobile ? '32px' : '36px',
                 borderRadius: '8px',
                 backgroundColor: isVideoPlayerMode 
-                  ? 'rgba(74, 108, 247, 0.9)' 
-                  : '#f3f4f6',
-                border: isVideoPlayerMode 
-                  ? '1px solid rgba(74, 108, 247, 0.3)'
-                  : '1px solid #e5e7eb',
+                  ? 'rgba(59, 130, 246, 0.8)' 
+                  : 'rgba(255, 255, 255, 0.08)',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 transition: 'all 0.2s ease',
-                backdropFilter: isVideoPlayerMode ? 'blur(10px)' : 'none',
+                backdropFilter: 'blur(10px)',
                 zIndex: 1000,
                 position: 'relative'
               }}
               title={isVideoPlayerMode ? 'Exit Video Mode' : 'Enter Video Mode'}
             >
-              <svg width={isMobile ? "18" : "20"} height={isMobile ? "18" : "20"} viewBox="0 0 24 24" fill={isVideoPlayerMode ? "white" : "#374151"}>
+              <svg width={isMobile ? "16" : "18"} height={isMobile ? "16" : "18"} viewBox="0 0 24 24" fill="#e2e8f0">
                 {isVideoPlayerMode ? (
                   <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
                 ) : (
@@ -3993,23 +4201,23 @@ const handleWhiteboardToggle = useCallback(() => {
                 toggleFullscreen();
               }}
               style={{
-                width: isMobile ? '36px' : '44px',
-                height: isMobile ? '36px' : '44px',
+                width: isMobile ? '32px' : '36px',
+                height: isMobile ? '32px' : '36px',
                 borderRadius: '8px',
-                backgroundColor: isVideoPlayerMode ? 'rgba(255, 255, 255, 0.1)' : '#f3f4f6',
-                border: isVideoPlayerMode ? '1px solid rgba(255, 255, 255, 0.2)' : '1px solid #e5e7eb',
+                backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 transition: 'all 0.2s ease',
-                backdropFilter: isVideoPlayerMode ? 'blur(10px)' : 'none',
+                backdropFilter: 'blur(10px)',
                 zIndex: 1000,
                 position: 'relative'
               }}
               title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
             >
-              <svg width={isMobile ? "18" : "20"} height={isMobile ? "18" : "20"} viewBox="0 0 24 24" fill={isVideoPlayerMode ? "white" : "#374151"}>
+              <svg width={isMobile ? "16" : "18"} height={isMobile ? "16" : "18"} viewBox="0 0 24 24" fill="#e2e8f0">
                 {isFullscreen ? (
                   <path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/>
                 ) : (
@@ -4031,11 +4239,11 @@ const handleWhiteboardToggle = useCallback(() => {
                 setThumbnailPanelOpen(!thumbnailPanelOpen);
               }}
               style={{
-                width: isMobile ? '36px' : '44px',
-                height: isMobile ? '36px' : '44px',
+                width: isMobile ? '32px' : '36px',
+                height: isMobile ? '32px' : '36px',
                 borderRadius: '8px',
-                backgroundColor: isVideoPlayerMode ? 'rgba(255, 255, 255, 0.1)' : '#f3f4f6',
-                border: isVideoPlayerMode ? '1px solid rgba(255, 255, 255, 0.2)' : '1px solid #e5e7eb',
+                backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
@@ -4061,20 +4269,21 @@ const handleWhiteboardToggle = useCallback(() => {
                 display: 'flex',
                 alignItems: 'center',
                 gap: '6px',
-                padding: '6px 12px',
-                backgroundColor: isLive ? '#dcfce7' : '#f3f4f6',
+                padding: '4px 10px',
+                backgroundColor: isLive ? 'rgba(34, 197, 94, 0.12)' : 'rgba(255, 255, 255, 0.06)',
                 borderRadius: '20px',
-                fontSize: '12px',
-                fontWeight: '500',
-                color: isLive ? '#166534' : '#374151',
-                border: isLive ? '1px solid #bbf7d0' : 'none',
-                transition: 'all 0.3s ease'
+                fontSize: '11px',
+                fontWeight: '600',
+                color: isLive ? '#4ade80' : '#64748b',
+                border: isLive ? '1px solid rgba(34, 197, 94, 0.25)' : '1px solid rgba(255,255,255,0.1)',
+                transition: 'all 0.3s ease',
+                letterSpacing: '0.3px'
               }}>
                 <div style={{
-                  width: '8px',
-                  height: '8px',
+                  width: '6px',
+                  height: '6px',
                   borderRadius: '50%',
-                  backgroundColor: isLive ? '#22c55e' : '#6b7280',
+                  backgroundColor: isLive ? '#22c55e' : '#475569',
                   animation: isLive ? 'pulse 2s infinite' : 'none',
                   transition: 'all 0.3s ease'
                 }}></div>
@@ -4108,6 +4317,69 @@ const handleWhiteboardToggle = useCallback(() => {
                     {formatRecordingDuration(recordingDuration)}
                   </span>
                 )}
+              </div>
+            )}
+
+            {/* Global Host Moderation Controls - Top Header */}
+            {isMeetingHost && (
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: isMobile ? '6px' : '8px',
+                padding: isMobile ? '2px' : '0',
+              }}>
+                <button
+                  onClick={handleForceMuteAllParticipants}
+                  style={{
+                    width: isMobile ? '34px' : '38px',
+                    height: isMobile ? '34px' : '38px',
+                    borderRadius: '10px',
+                    backgroundColor: 'rgba(249, 115, 22, 0.14)',
+                    border: '1px solid rgba(249, 115, 22, 0.35)',
+                    cursor: 'pointer',
+                    color: '#f97316',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    transition: 'all 0.2s ease',
+                    backdropFilter: 'blur(10px)',
+                  }}
+                  title="전체 참가자 마이크 음소거"
+                  aria-label="전체 참가자 마이크 음소거"
+                >
+                  <svg width={isMobile ? '16' : '18'} height={isMobile ? '16' : '18'} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="1" y1="1" x2="23" y2="23"/>
+                    <path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/>
+                    <path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2c0 .76-.13 1.49-.36 2.18"/>
+                    <line x1="12" y1="19" x2="12" y2="23"/>
+                    <line x1="8" y1="23" x2="16" y2="23"/>
+                  </svg>
+                </button>
+
+                <button
+                  onClick={handleForceCameraOffAllParticipants}
+                  style={{
+                    width: isMobile ? '34px' : '38px',
+                    height: isMobile ? '34px' : '38px',
+                    borderRadius: '10px',
+                    backgroundColor: 'rgba(139, 92, 246, 0.14)',
+                    border: '1px solid rgba(139, 92, 246, 0.35)',
+                    cursor: 'pointer',
+                    color: '#8b5cf6',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    transition: 'all 0.2s ease',
+                    backdropFilter: 'blur(10px)',
+                  }}
+                  title="전체 참가자 카메라 끄기"
+                  aria-label="전체 참가자 카메라 끄기"
+                >
+                  <svg width={isMobile ? '16' : '18'} height={isMobile ? '16' : '18'} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="1" y1="1" x2="23" y2="23"/>
+                    <path d="M21 21H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3m3-3h6l2 3h4a2 2 0 0 1 2 2v9.34m-7.72-2.06a4 4 0 1 1-5.56-5.56"/>
+                  </svg>
+                </button>
               </div>
             )}
 
@@ -4616,6 +4888,28 @@ const handleWhiteboardToggle = useCallback(() => {
 
                 // Check if this participant is currently selected
                 const isSelected = selectedParticipantId === participant._id;
+
+                const resolvedMuted = isLocalParticipant
+                  ? !micEnabled
+                  : Boolean(
+                      audioTrack
+                        ? audioTrack?.isMuted === true || participant.micState === 'MUTED_BY_HOST'
+                        : (
+                            participant.micState === 'OFF' ||
+                            participant.micState === 'MUTED' ||
+                            participant.micState === 'MUTED_BY_HOST'
+                          ),
+                    );
+                const resolvedVideoOff = isLocalParticipant
+                  ? !cameraEnabled || !videoTrack || videoTrack?.isMuted === true
+                  : Boolean(
+                      videoTrack
+                        ? videoTrack?.isMuted === true || participant.cameraState === 'OFF_BY_HOST'
+                        : (
+                            participant.cameraState === 'OFF' ||
+                            participant.cameraState === 'OFF_BY_HOST'
+                          ),
+                    );
                 
                 // Check if this participant (host) is using whiteboard
                 const participantIsHost = participant.role === 'HOST' || 
@@ -4639,8 +4933,8 @@ const handleWhiteboardToggle = useCallback(() => {
                     audioTrack={audioTrack}
                     isSpeaking={isSpeaking}
                     isHandRaised={isHandRaised} // ✅ FIX: Use combined hand raise status from both participant state and WebSocket
-                    isMuted={audioTrack?.isMuted || !audioTrack || participant.micState === 'OFF'} // ✅ Use actual LiveKit track state
-                    isVideoOff={!videoTrack || videoTrack?.isMuted || (isLocalParticipant && !cameraEnabled)} // ✅ Use actual LiveKit track state
+                    isMuted={resolvedMuted}
+                    isVideoOff={resolvedVideoOff}
                     isHost={participant.role === 'HOST'}
                     isScreenSharing={hasScreenShare}
                     isWhiteboarding={isParticipantWhiteboarding}
@@ -5117,6 +5411,27 @@ const handleWhiteboardToggle = useCallback(() => {
                       }
                       
                       const isHandRaised = Boolean(participant.isHandRaised || participant.hasHandRaised);
+                      const resolvedMuted = isLocalParticipant
+                        ? !micEnabled
+                        : Boolean(
+                            audioTrack
+                              ? audioTrack?.isMuted === true || participant.micState === 'MUTED_BY_HOST'
+                              : (
+                                  participant.micState === 'OFF' ||
+                                  participant.micState === 'MUTED' ||
+                                  participant.micState === 'MUTED_BY_HOST'
+                                ),
+                          );
+                      const resolvedVideoOff = isLocalParticipant
+                        ? !cameraEnabled || !videoTrack || videoTrack?.isMuted === true
+                        : Boolean(
+                            videoTrack
+                              ? videoTrack?.isMuted === true || participant.cameraState === 'OFF_BY_HOST'
+                              : (
+                                  participant.cameraState === 'OFF' ||
+                                  participant.cameraState === 'OFF_BY_HOST'
+                                ),
+                          );
                       
                       return (
                         <div key={participant._id} className="grid-mode-item" style={{
@@ -5142,8 +5457,8 @@ const handleWhiteboardToggle = useCallback(() => {
                             audioTrack={audioTrack}
                             isSpeaking={(participant.audioLevel || 0) > 0.1}
                             isHandRaised={isHandRaised}
-                            isMuted={participant.micState === 'OFF' || false}
-                            isVideoOff={!videoTrack || videoTrack?.isMuted || (isLocalParticipant && !cameraEnabled)}
+                            isMuted={resolvedMuted}
+                            isVideoOff={resolvedVideoOff}
                             isHost={participant.role === 'HOST' || false}
                             isScreenSharing={false}
                             screenShareTrack={null}
@@ -5382,6 +5697,27 @@ const handleWhiteboardToggle = useCallback(() => {
                 
                 // ✅ FIX: Combine participant.isHandRaised with WebSocket data for accurate detection
                 const mainIsHandRaised = Boolean(mainParticipant.isHandRaised || mainParticipant.hasHandRaised || hasHandRaisedFromWS);
+                const resolvedMainMuted = isMainParticipantLocal
+                  ? !micEnabled
+                  : Boolean(
+                      mainAudioTrack
+                        ? mainAudioTrack?.isMuted === true || mainParticipant.micState === 'MUTED_BY_HOST'
+                        : (
+                            mainParticipant.micState === 'OFF' ||
+                            mainParticipant.micState === 'MUTED' ||
+                            mainParticipant.micState === 'MUTED_BY_HOST'
+                          ),
+                    );
+                const resolvedMainVideoOff = isMainParticipantLocal
+                  ? !cameraEnabled || !mainVideoTrack || mainVideoTrack?.isMuted === true
+                  : Boolean(
+                      mainVideoTrack
+                        ? mainVideoTrack?.isMuted === true || mainParticipant.cameraState === 'OFF_BY_HOST'
+                        : (
+                            mainParticipant.cameraState === 'OFF' ||
+                            mainParticipant.cameraState === 'OFF_BY_HOST'
+                          ),
+                    );
 
                 // ✅ COMPREHENSIVE DEBUG: Log all main video assignments
 
@@ -5401,8 +5737,8 @@ const handleWhiteboardToggle = useCallback(() => {
                     audioTrack={mainAudioTrack}
                     isSpeaking={(mainParticipant.audioLevel || 0) > 0.1}
                     isHandRaised={mainIsHandRaised} // ✅ FIX: Use combined hand raise status
-                    isMuted={mainParticipant.micState === 'OFF' || false}
-                    isVideoOff={!mainVideoTrack || mainVideoTrack?.isMuted || (isMainParticipantLocal && !cameraEnabled)} // ✅ FIX: Check if track is muted - treat muted tracks as video off to show fallback UI
+                    isMuted={resolvedMainMuted}
+                    isVideoOff={resolvedMainVideoOff}
                     isHost={mainParticipant.role === 'HOST' || false}
                     isScreenSharing={finalIsScreenSharing}
                     screenShareTrack={finalIsScreenSharing ? mainScreenShareTrack : null}
@@ -5446,66 +5782,54 @@ const handleWhiteboardToggle = useCallback(() => {
           
           {/* Video Player Control Bar - Auto-hide */}
           <div style={{
-            // When controls are hidden in video player mode, completely remove the section (height: 0)
             height: (isVideoPlayerMode && !showControls) 
               ? '0px' 
-              : (isMobile ? '80px' : '80px'),
+              : (isMobile ? '64px' : '68px'),
             backgroundColor: isVideoPlayerMode 
-              ? (showControls ? 'rgba(0, 0, 0, 0.7)' : 'transparent')
-              : '#ffffff',
-            borderTop: isVideoPlayerMode 
-              ? (showControls ? '1px solid rgba(255, 255, 255, 0.1)' : 'none')
-              : 'none',
+              ? (showControls ? 'rgba(15, 23, 42, 0.95)' : 'transparent')
+              : 'rgba(15, 23, 42, 0.98)',
+            borderTop: '1px solid rgba(255, 255, 255, 0.06)',
             display: (isVideoPlayerMode && !showControls) ? 'none' : 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: isMobile ? '8px 12px' : '0 24px', // Added top padding for mobile
-            boxShadow: isVideoPlayerMode 
-              ? (showControls ? '0 -2px 10px rgba(0,0,0,0.3)' : 'none')
-              : 'none',
-            position: 'fixed',
-            bottom: 0,
-            left: 0,
-            right: 0,
-            zIndex: 1000,
+            padding: isMobile ? '6px 12px' : '0 20px',
+            boxShadow: '0 -1px 8px rgba(0,0,0,0.3)',
+            width: '100%',
             flexShrink: 0,
             transition: 'all 0.3s ease',
             transform: isVideoPlayerMode 
               ? (showControls ? 'translateY(0)' : 'translateY(100%)')
               : 'translateY(0)',
-            backdropFilter: isVideoPlayerMode && showControls ? 'blur(10px)' : 'none',
-            // Ensure mobile controls are always visible when shown
+            backdropFilter: 'blur(12px)',
             minHeight: (isVideoPlayerMode && !showControls) 
               ? '0px' 
-              : (isMobile ? '80px' : '80px'),
-            // Hide completely when controls are closed in video player mode
+              : (isMobile ? '64px' : '68px'),
             opacity: isVideoPlayerMode && !showControls ? 0 : 1,
             pointerEvents: isVideoPlayerMode && !showControls ? 'none' : 'auto',
-            overflow: 'hidden' // Hide content when height is 0
+            overflow: 'hidden'
           }}>
             <div style={{ 
               display: 'flex', 
               alignItems: 'center', 
-              gap: isMobile ? '10px' : '16px',
+              gap: isMobile ? '8px' : '12px',
               width: '100%',
               justifyContent: 'center',
-              flexWrap: isMobile ? 'nowrap' : 'wrap', // Prevent wrapping on mobile
-              overflow: 'visible' // Ensure content is visible
+              flexWrap: isMobile ? 'nowrap' : 'wrap',
+              overflow: 'visible'
             }}>
               {/* Participant Count */}
               <div style={{
-                width: '44px',
-                height: '44px',
-                borderRadius: '8px',
-                backgroundColor: 'rgba(16, 185, 129, 0.8)',
-                backdropFilter: 'blur(10px)',
-                border: '2px solid rgba(255, 255, 255, 0.2)',
+                width: isMobile ? '36px' : '40px',
+                height: isMobile ? '36px' : '40px',
+                borderRadius: '10px',
+                backgroundColor: 'rgba(16, 185, 129, 0.15)',
+                border: '1px solid rgba(16, 185, 129, 0.3)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: 'white',
-                fontWeight: '600',
-                fontSize: '16px'
+                color: '#10b981',
+                fontWeight: '700',
+                fontSize: isMobile ? '13px' : '14px'
               }}>
                 {(() => {
                   return participants.length;
@@ -5516,31 +5840,33 @@ const handleWhiteboardToggle = useCallback(() => {
               <button
                 onClick={handleMicToggle}
                 style={{
-                  width: isMobile ? '44px' : '52px',
-                  height: isMobile ? '44px' : '52px',
-                  borderRadius: '50%',
+                  width: isMobile ? '40px' : '44px',
+                  height: isMobile ? '40px' : '44px',
+                  borderRadius: '12px',
                   backgroundColor: micEnabled 
-                    ? 'rgba(34, 197, 94, 0.9)' 
-                    : 'rgba(239, 68, 68, 0.85)',
-                  border: '2px solid rgba(255, 255, 255, 0.3)',
+                    ? 'rgba(34, 197, 94, 0.15)' 
+                    : 'rgba(239, 68, 68, 0.15)',
+                  border: micEnabled 
+                    ? '1.5px solid rgba(34, 197, 94, 0.4)'
+                    : '1.5px solid rgba(239, 68, 68, 0.4)',
                   cursor: 'pointer',
-                  color: 'white',
+                  color: micEnabled ? '#22c55e' : '#ef4444',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   transition: 'all 0.2s ease',
-                  boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+                  boxShadow: 'none',
                   backdropFilter: 'blur(10px)'
                 }}
                 title={micEnabled ? 'Mute microphone' : 'Unmute microphone'}
               >
                 {micEnabled ? (
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
                     <path d="M12 14c1.66 0 3-1.34 3-3V5a3 3 0 0 0-6 0v6c0 1.66 1.34 3 3 3z"/>
                     <path d="M17 11a5 5 0 0 1-10 0H5a7 7 0 0 0 14 0h-2z"/>
                   </svg>
                 ) : (
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
                     <path d="M19 11h-1.7a6.97 6.97 0 0 1-.43 2.05l1.23 1.23a8.994 8.994 0 0 0 .9-3.28zM12 3a3 3 0 0 0-3 3v.18l6 6V6a3 3 0 0 0-3-3zM4.27 3L3 4.27l6.01 6.01V11a3 3 0 0 0 3 3c.22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52a5 5 0 0 1-5-5H5a7 7 0 0 0 11.29 5.29L19.73 21 21 19.73 4.27 3z"/>
                   </svg>
                 )}
@@ -5550,30 +5876,32 @@ const handleWhiteboardToggle = useCallback(() => {
               <button
                 onClick={handleCameraToggle}
                 style={{
-                  width: isMobile ? '40px' : '48px',
-                  height: isMobile ? '40px' : '48px',
-                  borderRadius: '50%',
+                  width: isMobile ? '40px' : '44px',
+                  height: isMobile ? '40px' : '44px',
+                  borderRadius: '12px',
                   backgroundColor: cameraEnabled 
-                    ? 'rgba(34, 197, 94, 0.9)' 
-                    : 'rgba(239, 68, 68, 0.85)',
-                  border: '2px solid rgba(255, 255, 255, 0.3)',
+                    ? 'rgba(34, 197, 94, 0.15)' 
+                    : 'rgba(239, 68, 68, 0.15)',
+                  border: cameraEnabled
+                    ? '1.5px solid rgba(34, 197, 94, 0.4)'
+                    : '1.5px solid rgba(239, 68, 68, 0.4)',
                   cursor: 'pointer',
-                  color: 'white',
+                  color: cameraEnabled ? '#22c55e' : '#ef4444',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   transition: 'all 0.2s ease',
-                  boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+                  boxShadow: 'none',
                   backdropFilter: 'blur(10px)'
                 }}
                 title={cameraEnabled ? 'Turn off camera' : 'Turn on camera'}
               >
                 {cameraEnabled ? (
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
                     <path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z"/>
                   </svg>
                 ) : (
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
                     <path d="M21 6.5l-4 4V7a1 1 0 0 0-1-1H9.82L21 17.18V6.5zM3.27 2L2 3.27 4.73 6H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12c.21 0 .39-.08.54-.18L19.73 21 21 19.73 3.27 2z"/>
                   </svg>
                 )}
@@ -5584,20 +5912,22 @@ const handleWhiteboardToggle = useCallback(() => {
                 <button
                   onClick={handleScreenShareToggle}
                   style={{
-                    width: isMobile ? '40px' : '48px',
-                    height: isMobile ? '40px' : '48px',
-                    borderRadius: '50%',
+                    width: isMobile ? '40px' : '44px',
+                    height: isMobile ? '40px' : '44px',
+                    borderRadius: '12px',
                     backgroundColor: liveKitIsScreenSharing 
-                      ? 'rgba(59, 130, 246, 0.9)' 
-                      : 'rgba(243, 244, 246, 0.85)',
-                    border: '2px solid rgba(255, 255, 255, 0.3)',
+                      ? 'rgba(59, 130, 246, 0.15)' 
+                      : 'rgba(255, 255, 255, 0.06)',
+                    border: liveKitIsScreenSharing
+                      ? '1.5px solid rgba(59, 130, 246, 0.4)'
+                      : '1.5px solid rgba(255, 255, 255, 0.12)',
                     cursor: 'pointer',
-                    color: liveKitIsScreenSharing ? 'white' : '#1f2937',
+                    color: liveKitIsScreenSharing ? '#3b82f6' : '#94a3b8',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     transition: 'all 0.2s ease',
-                    boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+                    boxShadow: 'none',
                     backdropFilter: 'blur(10px)'
                   }}
                   title={liveKitIsScreenSharing ? 'Stop sharing' : 'Share screen'}
@@ -5657,20 +5987,22 @@ const handleWhiteboardToggle = useCallback(() => {
                handleWhiteboardToggle();
              }}
                     style={{
-                      width: isMobile ? '40px' : '48px',
-                      height: isMobile ? '40px' : '48px',
-                      borderRadius: '50%',
+                      width: isMobile ? '40px' : '44px',
+                      height: isMobile ? '40px' : '44px',
+                      borderRadius: '12px',
                       backgroundColor: isWhiteboardActive 
-                        ? 'rgba(139, 92, 246, 0.9)' 
-                        : 'rgba(243, 244, 246, 0.85)',
-                      border: '2px solid rgba(255, 255, 255, 0.3)',
+                        ? 'rgba(139, 92, 246, 0.15)' 
+                        : 'rgba(255, 255, 255, 0.06)',
+                      border: isWhiteboardActive
+                        ? '1.5px solid rgba(139, 92, 246, 0.4)'
+                        : '1.5px solid rgba(255, 255, 255, 0.12)',
                       cursor: 'pointer',
-                      color: isWhiteboardActive ? 'white' : '#1f2937',
+                      color: isWhiteboardActive ? '#8b5cf6' : '#94a3b8',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       transition: 'all 0.2s ease',
-                      boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+                      boxShadow: 'none',
                       backdropFilter: 'blur(10px)',
                       flexShrink: 0,
                       zIndex: 1000,
@@ -5689,21 +6021,23 @@ const handleWhiteboardToggle = useCallback(() => {
               <button 
                 onClick={() => setSidebarOpen(!sidebarOpen)}
                 style={{
-                  width: isMobile ? '40px' : '48px',
-                  height: isMobile ? '40px' : '48px',
-                  borderRadius: '50%',
+                  width: isMobile ? '40px' : '44px',
+                  height: isMobile ? '40px' : '44px',
+                  borderRadius: '12px',
                   backgroundColor: sidebarOpen 
-                    ? 'rgba(59, 130, 246, 0.9)' 
-                    : 'rgba(243, 244, 246, 0.85)',
-                  border: '2px solid rgba(255, 255, 255, 0.3)',
+                    ? 'rgba(59, 130, 246, 0.15)' 
+                    : 'rgba(255, 255, 255, 0.06)',
+                  border: sidebarOpen
+                    ? '1.5px solid rgba(59, 130, 246, 0.4)'
+                    : '1.5px solid rgba(255, 255, 255, 0.12)',
                   cursor: 'pointer',
-                  color: sidebarOpen ? 'white' : '#1f2937',
+                  color: sidebarOpen ? '#3b82f6' : '#94a3b8',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   position: 'relative',
                   transition: 'all 0.2s ease',
-                  boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+                  boxShadow: 'none',
                   backdropFilter: 'blur(10px)'
                 }}
                 title="Open/Close chat panel"
@@ -5756,33 +6090,26 @@ const handleWhiteboardToggle = useCallback(() => {
               <button
                 onClick={handleLeaveMeeting}
                 style={{
-                  width: isMobile ? '44px' : '52px',
-                  height: isMobile ? '44px' : '52px',
-                  borderRadius: '50%',
-                  backgroundColor: 'transparent',
-                  border: 'none',
+                  width: isMobile ? '40px' : '44px',
+                  height: isMobile ? '40px' : '44px',
+                  borderRadius: '12px',
+                  backgroundColor: 'rgba(239, 68, 68, 0.15)',
+                  border: '1.5px solid rgba(239, 68, 68, 0.35)',
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   padding: 0,
-                  transition: 'transform 0.2s ease',
-                  filter: 'drop-shadow(0 6px 14px rgba(0,0,0,0.25))'
+                  transition: 'all 0.2s ease',
+                  color: '#ef4444'
                 }}
                 title="회의 나가기"
-                onMouseDown={(e) => { e.currentTarget.style.transform = 'scale(0.95)'; }}
-                onMouseUp={(e) => { e.currentTarget.style.transform = 'scale(1)'; }}
-                onMouseLeave={(e) => { e.currentTarget.style.transform = 'scale(1)'; }}
               >
-                <img
-                  src="/Icons/endMeeting.svg"
-                  alt="회의 종료"
-                  style={{
-                    width: isMobile ? '42px' : '48px',
-                    height: isMobile ? '42px' : '48px',
-                    opacity: 0.9
-                  }}
-                />
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+                  <polyline points="16 17 21 12 16 7"/>
+                  <line x1="21" y1="12" x2="9" y2="12"/>
+                </svg>
               </button>
             </div>
         </div>
@@ -5793,25 +6120,25 @@ const handleWhiteboardToggle = useCallback(() => {
       <div style={{
           position: 'fixed',
           right: 0,
-            top: isMobile ? '56px' : '70px',
+            top: isMobile ? '52px' : '60px',
             bottom: isMobile ? 0 : 'auto',
-            width: isMobile ? '100%' : '400px',
-            height: isMobile ? 'auto' : `calc(${viewportHeightValue} - 150px)`,
-            backgroundColor: '#ffffff',
-            borderLeft: '1px solid #e5e7eb',
+            width: isMobile ? '100%' : '380px',
+            height: isMobile ? 'auto' : `calc(100dvh - 60px)`,
+            backgroundColor: '#1e293b',
+            borderLeft: '1px solid rgba(255, 255, 255, 0.06)',
             zIndex: isMobile ? 1001 : 999,
         display: 'flex',
             flexDirection: 'column',
-            boxShadow: '-4px 0 12px rgba(0,0,0,0.1)'
+            boxShadow: '-4px 0 20px rgba(0,0,0,0.3)'
       }}>
         <div style={{
-            padding: '20px',
-              borderBottom: '1px solid #e5e7eb',
+            padding: '16px 20px',
+              borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
           display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between'
         }}>
-              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: '600', color: '#111827' }}>
+              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: '600', color: '#f1f5f9' }}>
                 {isHost ? '참가자 & 채팅' : '채팅'}
               </h3>
               {isMobile && (
@@ -5825,10 +6152,10 @@ const handleWhiteboardToggle = useCallback(() => {
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    color: '#6b7280'
+                    color: '#94a3b8'
                   }}
                 >
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <line x1="18" y1="6" x2="6" y2="18"></line>
                     <line x1="6" y1="6" x2="18" y2="18"></line>
                   </svg>
@@ -5840,18 +6167,18 @@ const handleWhiteboardToggle = useCallback(() => {
                       {isHost && currentParticipant && currentParticipant.role === 'HOST' ? (
                         <div style={{
                           display: 'flex',
-                          borderBottom: '1px solid #e5e7eb'
+                          borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
                         }}>
                           <button
                             onClick={() => setActiveTab('participants')}
                             style={{
                               flex: 1,
-                              padding: '16px',
+                              padding: '12px 16px',
                               border: 'none',
-                              backgroundColor: activeTab === 'participants' ? '#3b82f6' : 'transparent',
-                              color: activeTab === 'participants' ? 'white' : '#6b7280',
+                              backgroundColor: activeTab === 'participants' ? 'rgba(59, 130, 246, 0.15)' : 'transparent',
+                              color: activeTab === 'participants' ? '#60a5fa' : '#94a3b8',
                               cursor: 'pointer',
-                              fontSize: '14px',
+                              fontSize: '13px',
                               fontWeight: '500',
                               borderBottom: activeTab === 'participants' ? '2px solid #3b82f6' : '2px solid transparent',
                               transition: 'all 0.2s ease'
@@ -5863,10 +6190,10 @@ const handleWhiteboardToggle = useCallback(() => {
                             onClick={() => setActiveTab('chat')}
                             style={{
                               flex: 1,
-                              padding: '16px',
+                              padding: '12px 16px',
                               border: 'none',
-                              backgroundColor: activeTab === 'chat' ? '#3b82f6' : 'transparent',
-                              color: activeTab === 'chat' ? 'white' : '#6b7280',
+                              backgroundColor: activeTab === 'chat' ? 'rgba(59, 130, 246, 0.15)' : 'transparent',
+                              color: activeTab === 'chat' ? '#60a5fa' : '#94a3b8',
                               cursor: 'pointer',
                               fontSize: '14px',
                               fontWeight: '500',
@@ -5900,18 +6227,18 @@ const handleWhiteboardToggle = useCallback(() => {
                       ) : (
                         <div style={{
                           display: 'flex',
-                          borderBottom: '1px solid #e5e7eb'
+                          borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
                         }}>
                           <button
                             onClick={() => setActiveTab('chat')}
                             style={{
                               width: '100%',
-                              padding: '16px',
+                              padding: '12px 16px',
                               border: 'none',
-                              backgroundColor: '#3b82f6',
-                              color: 'white',
+                              backgroundColor: 'rgba(59, 130, 246, 0.15)',
+                              color: '#60a5fa',
                               cursor: 'pointer',
-                              fontSize: '14px',
+                              fontSize: '13px',
                               fontWeight: '500',
                               borderBottom: '2px solid #3b82f6',
                               position: 'relative',
@@ -5956,24 +6283,24 @@ const handleWhiteboardToggle = useCallback(() => {
                       display: 'flex',
                       alignItems: 'center',
                       gap: '12px',
-                      padding: '12px 16px',
+                      padding: '10px 12px',
                       backgroundColor: 'transparent',
                       borderRadius: '8px',
-                      marginBottom: '4px',
+                      marginBottom: '2px',
                       border: 'none',
-                      borderBottom: '1px solid #e5e7eb',
+                      borderBottom: '1px solid rgba(255, 255, 255, 0.04)',
                       transition: 'all 0.2s ease'
                     }}>
                       <div style={{
-                        width: '40px',
-                        height: '40px',
+                        width: '36px',
+                        height: '36px',
                         borderRadius: '50%',
-                        backgroundColor: participant.role === 'HOST' ? '#3b82f6' : '#f59e0b',
+                        backgroundColor: participant.role === 'HOST' ? 'rgba(59, 130, 246, 0.2)' : 'rgba(245, 158, 11, 0.2)',
                           display: 'flex',
                           alignItems: 'center',
                         justifyContent: 'center',
-                        fontSize: '16px',
-                        color: 'white',
+                        fontSize: '14px',
+                        color: participant.role === 'HOST' ? '#60a5fa' : '#fbbf24',
                         fontWeight: 'bold',
                         position: 'relative'
                       }}>
@@ -5981,10 +6308,10 @@ const handleWhiteboardToggle = useCallback(() => {
                           </div>
                       <div style={{ flex: 1 }}>
                         <div style={{ 
-                          fontSize: '14px', 
+                          fontSize: '13px', 
                           fontWeight: '500', 
                           marginBottom: '2px', 
-                          color: '#111827',
+                          color: '#e2e8f0',
                           display: 'flex',
                           alignItems: 'center',
                           gap: '4px'
@@ -5992,10 +6319,10 @@ const handleWhiteboardToggle = useCallback(() => {
                           {participant.user?.companyName || participant.displayName || (participant.role === 'HOST' ? 'Host' : 'Student')}
                           {participant.role === 'HOST' && (
                             <span style={{ 
-                              fontSize: '10px', 
-                              color: '#3b82f6',
+                              fontSize: '9px', 
+                              color: '#60a5fa',
                               fontWeight: '600',
-                              backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                              backgroundColor: 'rgba(59, 130, 246, 0.15)',
                               padding: '2px 6px',
                               borderRadius: '4px'
                             }}>
@@ -6004,100 +6331,109 @@ const handleWhiteboardToggle = useCallback(() => {
                           )}
                           </div>
                         {participant.user?.companyName && (
-                          <div style={{ fontSize: '12px', color: '#6b7280' }}>
+                          <div style={{ fontSize: '11px', color: '#64748b' }}>
                             {participant.displayName || participant.user?.displayName}
                           </div>
                         )}
                       </div>
-                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
                         {isHost && participant.role !== 'HOST' && (
                           <>
                             {participant.hasHandRaised && (
                               <button
                                 onClick={() => handleHostLowerHand(getParticipantUserId(participant) || participant._id)}
                                 style={{
-                                  width: '32px',
-                                  height: '32px',
-                                  backgroundColor: '#f59e0b',
-                                  border: 'none',
+                                  width: '26px',
+                                  height: '26px',
+                                  backgroundColor: 'rgba(245, 158, 11, 0.15)',
+                                  border: '1px solid rgba(245, 158, 11, 0.3)',
                                   cursor: 'pointer',
-                                  color: 'white',
+                                  color: '#f59e0b',
                                   borderRadius: '6px',
                                   display: 'flex',
                                   alignItems: 'center',
                                   justifyContent: 'center',
-                                  transition: 'all 0.2s ease'
+                                  transition: 'all 0.15s ease'
                                 }}
                                 title="Lower hand"
                               >
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
-                                  <path d="M23 5.5V20c0 2.2-1.8 4-4 4h-7.3c-1.08 0-2.1-.43-2.85-1.19L1 14.83s1.26-1.23 1.3-1.25c.22-.19.49-.29.79-.29.22 0 .42.06.6.16.04.01 4.31 2.46 4.31 2.46V4c0-.83.67-1.5 1.5-1.5S11 3.17 11 4v7h1V1.5c0-.83.67-1.5 1.5-1.5S15 .67 15 1.5V11h1V2.5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5V11h1V5.5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5z"/>
-                                  <path d="M12 24L12 16" stroke="white" stroke-width="2"/>
-                                  <path d="M8 20L12 24L16 20" stroke="white" stroke-width="2" fill="none"/>
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M18 11V6a2 2 0 0 0-4 0v1"/>
+                                  <path d="M14 10V4a2 2 0 0 0-4 0v2"/>
+                                  <path d="M10 10.5V6a2 2 0 0 0-4 0v8"/>
+                                  <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.9-2.4L2.3 15a1.4 1.4 0 0 1 2-2l1.7 2"/>
                                 </svg>
                               </button>
                             )}
                             <button
-                              onClick={() => handleForceMuteParticipant(getParticipantBackendId(participant) || participant._id)}
+                              onClick={() => handleForceMuteParticipant(participant._id)}
                               style={{
-                                width: '32px',
-                                height: '32px',
-                                backgroundColor: '#f97316',
-                                border: 'none',
+                                width: '26px',
+                                height: '26px',
+                                backgroundColor: 'rgba(249, 115, 22, 0.12)',
+                                border: '1px solid rgba(249, 115, 22, 0.25)',
                                 cursor: 'pointer',
-                                color: 'white',
+                                color: '#f97316',
                                 borderRadius: '6px',
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                transition: 'all 0.2s ease'
+                                transition: 'all 0.15s ease'
                               }}
-                              title="Force mute participant"
+                              title="Mute participant"
                             >
-                              <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
-                                <path d="M19 11h-1.7a6.97 6.97 0 0 1-.43 2.05l1.23 1.23a8.994 8.994 0 0 0 .9-3.28zM12 3a3 3 0 0 0-3 3v.18l6 6V6a3 3 0 0 0-3-3zM4.27 3L3 4.27l6.01 6.01V11a3 3 0 0 0 3 3c.22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52a5 5 0 0 1-5-5H5a7 7 0 0 0 11.29 5.29L19.73 21 21 19.73 4.27 3z"/>
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <line x1="1" y1="1" x2="23" y2="23"/>
+                                <path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/>
+                                <path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2c0 .76-.13 1.49-.36 2.18"/>
+                                <line x1="12" y1="19" x2="12" y2="23"/>
+                                <line x1="8" y1="23" x2="16" y2="23"/>
                               </svg>
                             </button>
                             <button
-                              onClick={() => handleForceCameraOffParticipant(getParticipantBackendId(participant) || participant._id)}
+                              onClick={() => handleForceCameraOffParticipant(participant._id)}
                               style={{
-                                width: '32px',
-                                height: '32px',
-                                backgroundColor: '#8b5cf6',
-                                border: 'none',
+                                width: '26px',
+                                height: '26px',
+                                backgroundColor: 'rgba(139, 92, 246, 0.12)',
+                                border: '1px solid rgba(139, 92, 246, 0.25)',
                                 cursor: 'pointer',
-                                color: 'white',
+                                color: '#8b5cf6',
                                 borderRadius: '6px',
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                transition: 'all 0.2s ease'
+                                transition: 'all 0.15s ease'
                               }}
-                              title="Force camera off participant"
+                              title="Turn off camera"
                             >
-                              <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
-                                <path d="M21 6.5l-4 4V7a1 1 0 0 0-1-1H9.82L21 17.18V6.5zM3.27 2L2 3.27 4.73 6H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12c.21 0 .39-.08.54-.18L19.73 21 21 19.73 3.27 2z"/>
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <line x1="1" y1="1" x2="23" y2="23"/>
+                                <path d="M21 21H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3m3-3h6l2 3h4a2 2 0 0 1 2 2v9.34m-7.72-2.06a4 4 0 1 1-5.56-5.56"/>
                               </svg>
                             </button>
                             <button
                               onClick={() => handleKickParticipant(participant._id)}
                               style={{
-                                width: '32px',
-                                height: '32px',
-                                backgroundColor: '#ef4444',
-                                border: 'none',
+                                width: '26px',
+                                height: '26px',
+                                backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                                border: '1px solid rgba(239, 68, 68, 0.25)',
                                 cursor: 'pointer',
-                                color: 'white',
+                                color: '#ef4444',
                                 borderRadius: '6px',
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                transition: 'all 0.2s ease'
+                                transition: 'all 0.15s ease'
                               }}
                               title="Remove participant"
                             >
-                              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                                <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z"/>
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                                <circle cx="8.5" cy="7" r="4"/>
+                                <line x1="18" y1="8" x2="23" y2="13"/>
+                                <line x1="23" y1="8" x2="18" y2="13"/>
                               </svg>
                             </button>
                           </>

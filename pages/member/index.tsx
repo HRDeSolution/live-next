@@ -1437,30 +1437,15 @@ const MemberDashboard: React.FC = () => {
                   const reportedTotal =
                     typeof record?.totalTime === 'number' && record.totalTime > 0 ? record.totalTime : 0;
 
-                  let resolved = timelineDuration;
-
-                  if (resolved === 0 && sessionsDuration > 0) {
+                  // Prefer true attended time from sessions, then reported total, and only
+                  // fall back to first-join/last-leave timeline when session data is missing.
+                  let resolved = 0;
+                  if (sessionsDuration > 0) {
                     resolved = sessionsDuration;
-                  }
-
-                  if (resolved === 0 && reportedTotal > 0) {
+                  } else if (reportedTotal > 0) {
                     resolved = reportedTotal;
-                  }
-
-                  if (
-                    resolved === reportedTotal &&
-                    timelineDuration > 0 &&
-                    timelineDuration <= safeMeetingDurationSeconds
-                  ) {
+                  } else {
                     resolved = timelineDuration;
-                  }
-
-                  if (
-                    resolved === reportedTotal &&
-                    sessionsDuration > 0 &&
-                    sessionsDuration <= safeMeetingDurationSeconds
-                  ) {
-                    resolved = sessionsDuration;
                   }
 
                   if (safeMeetingDurationSeconds > 0) {

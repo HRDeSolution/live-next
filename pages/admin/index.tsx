@@ -1055,7 +1055,9 @@ const AdminDashboard: React.FC = () => {
                                 month: '2-digit',
                                 day: '2-digit',
                                 hour: '2-digit',
-                                minute: '2-digit'
+                                minute: '2-digit',
+                                hour12: false,
+                                timeZone: 'Asia/Seoul',
                               }) : 'N/A'}
                             </td>
                             <td style={{ padding: '15px' }}>
@@ -1227,7 +1229,17 @@ const AdminDashboard: React.FC = () => {
                             {participant.displayName || 'Unknown User'}
                           </div>
                           <div style={{ fontSize: '12px', color: '#666' }}>
-                            {participant.joinedAt ? new Date(participant.joinedAt).toLocaleString('ko-KR') : 'N/A'}
+                            {participant.joinedAt
+                              ? new Date(participant.joinedAt).toLocaleString('ko-KR', {
+                                  year: 'numeric',
+                                  month: '2-digit',
+                                  day: '2-digit',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  hour12: false,
+                                  timeZone: 'Asia/Seoul',
+                                })
+                              : 'N/A'}
                           </div>
                         </div>
                       </div>
@@ -1298,8 +1310,28 @@ const AdminDashboard: React.FC = () => {
                       index + 1,
                       participant.displayName || 'Unknown',
                       participant.ipAddress || '정보 없음',
-                      participant.joinedAt ? new Date(participant.joinedAt).toLocaleString('ko-KR') : 'N/A',
-                      participant.leftAt ? new Date(participant.leftAt).toLocaleString('ko-KR') : '진행 중',
+                      participant.joinedAt
+                        ? new Date(participant.joinedAt).toLocaleString('ko-KR', {
+                            year: 'numeric',
+                            month: '2-digit',
+                            day: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            hour12: false,
+                            timeZone: 'Asia/Seoul',
+                          })
+                        : 'N/A',
+                      participant.leftAt
+                        ? new Date(participant.leftAt).toLocaleString('ko-KR', {
+                            year: 'numeric',
+                            month: '2-digit',
+                            day: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            hour12: false,
+                            timeZone: 'Asia/Seoul',
+                          })
+                        : '진행 중',
                       participant.totalTime ? `${Math.round(participant.totalTime / 60)}분` : 'N/A',
                       participant.status === 'PRESENT' ? '참석' : 
                       participant.status === 'ABSENT' ? '결석' : '미정'

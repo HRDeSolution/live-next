@@ -273,7 +273,9 @@ const MeetingAttendanceDetail: React.FC = () => {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
-      minute: '2-digit'
+      minute: '2-digit',
+      hour12: false,
+      timeZone: 'Asia/Seoul',
     });
   };
 
@@ -399,7 +401,16 @@ const getParticipantAttendanceSeconds = (participant: ParticipantAttendance, tot
     ? participant.totalTime
     : 0;
 
-  let resolved = Math.max(reportedTotal, sessionsDuration, durationFromTimeline);
+  // Prefer true attended time from sessions, then reported total, and only
+  // fall back to first-join/last-leave timeline when session data is missing.
+  let resolved = 0;
+  if (sessionsDuration > 0) {
+    resolved = sessionsDuration;
+  } else if (reportedTotal > 0) {
+    resolved = reportedTotal;
+  } else {
+    resolved = durationFromTimeline;
+  }
 
   if (totalMeetingTime > 0) {
     resolved = Math.min(resolved, totalMeetingTime);
@@ -436,10 +447,11 @@ const getParticipantAttendanceSeconds = (participant: ParticipantAttendance, tot
 
     attendance.participants.forEach((participant, index) => {
       const key =
-        participant._id ||
         (participant as any).userId ||
         participant.email ||
-        `${participant.displayName || 'participant'}-${index}`;
+        participant.displayName ||
+        participant._id ||
+        `participant-${index}`;
 
       const attendanceSeconds = getParticipantAttendanceSeconds(participant, totalMeetingDuration);
       const existing = aggregateMap.get(key);
@@ -470,7 +482,7 @@ const getParticipantAttendanceSeconds = (participant: ParticipantAttendance, tot
           ...(Array.isArray(existing.sessions) ? existing.sessions : []),
           ...(Array.isArray(participant.sessions) ? participant.sessions : []),
         ],
-        joinedAt: compareTimes(existing.joinedAt, participant.joinedAt, 'min'),
+        joinedAt: compareTimes(existing.joinedAt, participant.joinedAt, 'min') ?? existing.joinedAt,
         leftAt: compareTimes(existing.leftAt, participant.leftAt, 'max') ?? existing.leftAt,
         isCurrentlyOnline: existing.isCurrentlyOnline || participant.isCurrentlyOnline,
         status: existing.isCurrentlyOnline || participant.isCurrentlyOnline
