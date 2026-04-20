@@ -258,23 +258,12 @@ const Dashboard: React.FC = () => {
         
         if (result.getMeetings && result.getMeetings.meetings && Array.isArray(result.getMeetings.meetings)) {
           const meetings: Meeting[] = result.getMeetings.meetings.map((meeting: any) => {
-            // Check if current user is still the host of this meeting
-            const isCurrentUserHost = meeting.host && meeting.host._id === currentUserId;
-            
-            // Debug logging
-            
-            // Determine status based on whether user is still host
+            // Map backend status to display status
             let status: 'LIVE' | 'STARTED' | 'SCHEDULED' | 'ENDED';
-            if (isCurrentUserHost) {
-              // User is still the host, show actual meeting status
-              status = meeting.status === 'LIVE' ? 'LIVE' :
-                      meeting.status === 'CREATED' ? 'LIVE' : 
-                      meeting.status === 'SCHEDULED' ? 'SCHEDULED' : 
-                      meeting.status === 'ENDED' ? 'ENDED' : 'LIVE';
-            } else {
-              // User is no longer the host (transferred), show as ENDED
-              status = 'ENDED';
-            }
+            status = meeting.status === 'LIVE' ? 'LIVE' :
+                    meeting.status === 'CREATED' ? 'LIVE' :
+                    meeting.status === 'SCHEDULED' ? 'SCHEDULED' :
+                    meeting.status === 'ENDED' ? 'ENDED' : 'LIVE';
             
             
             return {
@@ -287,8 +276,7 @@ const Dashboard: React.FC = () => {
               createdAt: meeting.createdAt,
               updatedAt: meeting.updatedAt || meeting.createdAt,
               participantCount: meeting.participantCount || 0,
-              duration: meeting.durationMin,
-              isCurrentUserHost: isCurrentUserHost // Add this for debugging
+              duration: meeting.durationMin
             };
           });
           
@@ -301,6 +289,19 @@ const Dashboard: React.FC = () => {
         // For ALL errors, just show empty state - don't redirect
         // The auth check at page load will handle authentication issues
         setMeetings([]);
+        
+        // Token verification failures → session is invalid, redirect to login
+        if (graphqlError.message?.includes('Token verification failed') ||
+            graphqlError.message?.includes('jwt malformed') ||
+            graphqlError.message?.includes('jwt expired') ||
+            graphqlError.message?.includes('invalid signature') ||
+            graphqlError.message?.includes('JWT_EXPIRED')) {
+          localStorage.removeItem('jwt');
+          localStorage.removeItem('token');
+          localStorage.removeItem('user');
+          window.location.href = '/instructor/login';
+          return;
+        }
         
         // Only show error modal for actual connection issues (not auth issues)
         if (!graphqlError.message?.includes('TOKEN_NOT_EXIST') && !graphqlError.message?.includes('Authentication')) {

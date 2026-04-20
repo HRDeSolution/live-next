@@ -166,7 +166,28 @@ const ProfessionalLiveStreamRoom: React.FC<ProfessionalLiveStreamRoomProps> = me
   const lastUpdateRef = useRef(0);
   
   const matchesParticipantId = (participant: any, targetId: string): boolean => {
-    return matchesParticipantIdentity(participant, targetId);
+    if (!participant || !targetId) {
+      return false;
+    }
+
+    if (matchesParticipantIdentity(participant, targetId)) {
+      return true;
+    }
+
+    const target = String(targetId).trim();
+    const candidateIds = [
+      participant?._id,
+      participant?.identity,
+      participant?.user?._id,
+      participant?.userId,
+      participant?.participantId,
+      (participant as any)?.backendId,
+      participant?.id,
+    ]
+      .filter(Boolean)
+      .map((value: any) => String(value).trim());
+
+    return candidateIds.includes(target);
   };
   
   // Video player mode states
@@ -342,7 +363,7 @@ const ProfessionalLiveStreamRoom: React.FC<ProfessionalLiveStreamRoomProps> = me
     
     // ✅ FIX: Look in memoizedParticipants instead of queueState.participants
     // because memoizedParticipants has the correct _id structure that matches what we set from thumbnails
-    const found = memoizedParticipants.find(p => p._id === selectedParticipantId);
+    const found = memoizedParticipants.find(p => matchesParticipantId(p, selectedParticipantId));
     
     // Only update the ref if the participant ID changed or the participant object is different
     if (!found) {
@@ -607,7 +628,7 @@ const ProfessionalLiveStreamRoom: React.FC<ProfessionalLiveStreamRoomProps> = me
   
   // Update isHostState when currentParticipant changes
   useEffect(() => {
-    setIsHostState(currentParticipant?.role === 'HOST');
+    setIsHostState(currentParticipant?.role === 'HOST' || currentParticipant?.role === 'CO_HOST');
   }, [currentParticipant?.role]);
   
   // Track LiveKit state changes
@@ -800,12 +821,11 @@ const enhanceParticipantMediaState = useCallback((participant: any) => {
 
 const meetingCurrentHostId = normalizeId(meeting?.currentHostId) || normalizeId(meeting?.hostId);
 const isCurrentHostById = meetingCurrentHostId ? userIdentifierValues.includes(meetingCurrentHostId) : false;
-// Strict host check - must be actual meeting host, not just system admin/tutor
-// Only show Active Students to actual meeting hosts
-const isHost = currentParticipant?.role === 'HOST' || isCurrentHostById;
+// Host or co-host (ADMIN/TUTOR) get full meeting controls
+const isHost = currentParticipant?.role === 'HOST' || currentParticipant?.role === 'CO_HOST' || isCurrentHostById;
 
-// For recording, ONLY allow the actual meeting host (not system admins)
-const isMeetingHost = currentParticipant?.role === 'HOST' || isCurrentHostById;
+// For recording, allow host and co-host
+const isMeetingHost = currentParticipant?.role === 'HOST' || currentParticipant?.role === 'CO_HOST' || isCurrentHostById;
 
 const canShareScreen = useMemo(() => {
   const isSystemAdmin = currentUser?.systemRole === 'TUTOR' || currentUser?.systemRole === 'ADMIN';
@@ -2531,7 +2551,7 @@ const handleWhiteboardToggle = useCallback(() => {
           // Show message that upload is in progress
           await Swal.fire({
             title: '녹화 업로드 중',
-            html: '녹화 파일을 업로드하는 중입니다.<br/>업로드가 완료되면 회의가 종료됩니다.',
+            html: '녹화 파일을 업로드하는 중입니다.<br/>업로드가 완료되면 교육이 종료됩니다.',
             icon: 'info',
             allowOutsideClick: false,
             allowEscapeKey: false,
@@ -2567,8 +2587,8 @@ const handleWhiteboardToggle = useCallback(() => {
   // This ensures meeting ends even if host leaves first (backend doesn't require host permission for auto-end)
 
   const handleLeaveMeeting = async () => {
-    // Only show host options if user is actually a host based on participant data
-    if (currentParticipant?.role === 'HOST') {
+    // Only show host options if user is actually a host or co-host based on participant data
+    if (currentParticipant?.role === 'HOST' || currentParticipant?.role === 'CO_HOST') {
         await handleForceExit();
     } else {
       // All other users (participants) get simple leave dialog
@@ -2578,8 +2598,8 @@ const handleWhiteboardToggle = useCallback(() => {
 
   const handleParticipantLeave = async () => {
     try {
-      // ✅ CRITICAL FIX: If recording is active (host), stop recording first
-      const isHost = currentParticipant?.role === 'HOST' || role === 'HOST';
+      // ✅ CRITICAL FIX: If recording is active (host/co-host), stop recording first
+      const isHost = currentParticipant?.role === 'HOST' || currentParticipant?.role === 'CO_HOST' || role === 'HOST';
       if (isRecording && isHost && stopRecordingRef.current) {
         const result = await Swal.fire({
           title: '녹화 중입니다',
@@ -2628,8 +2648,8 @@ const handleWhiteboardToggle = useCallback(() => {
       }
 
       const result = await Swal.fire({
-        title: '회의 나가기',
-        text: '회의를 나가시겠습니까?',
+        title: '교육 나가기',
+        text: '교육을 나가시겠습니까?',
         icon: 'question',
         showCancelButton: true,
         confirmButtonText: '나가기',
@@ -2875,7 +2895,7 @@ const handleWhiteboardToggle = useCallback(() => {
         
         // Show options for host
         const result = await Swal.fire({
-          title: '회의 나가기',
+          title: '교육 나가기',
           text: `호스트로서 모든 참가자를 위해 회의를 종료하거나 호스트 권한을 이전할 수 있습니다:${recordingWarning}`,
           icon: 'question',
           showCancelButton: true,
@@ -3337,8 +3357,8 @@ const handleWhiteboardToggle = useCallback(() => {
       // Get the updated participant data
       const updatedParticipant = (refreshResult.data as any)?.getParticipantByUserAndMeeting;
       
-      // Double-check if user is actually a host after refresh
-      const updatedIsHost = updatedParticipant?.role === 'HOST';
+      // Double-check if user is actually a host or co-host after refresh
+      const updatedIsHost = updatedParticipant?.role === 'HOST' || updatedParticipant?.role === 'CO_HOST';
       
       if (!updatedIsHost) {
         Swal.fire({
@@ -3707,8 +3727,7 @@ const handleWhiteboardToggle = useCallback(() => {
 
   // Ensure non-hosts default to chat tab and cannot access participants tab
   useEffect(() => {
-    // Strict check - must be actual host with participant role confirmed
-    const isConfirmedHost = currentParticipant && currentParticipant.role === 'HOST';
+    const isConfirmedHost = currentParticipant && (currentParticipant.role === 'HOST' || currentParticipant.role === 'CO_HOST');
     if (!isConfirmedHost && activeTab === 'participants') {
       setActiveTab('chat');
     }
@@ -3716,8 +3735,7 @@ const handleWhiteboardToggle = useCallback(() => {
 
   // When sidebar opens, ensure non-hosts are on chat tab
   useEffect(() => {
-    // Strict check - must be actual host with participant role confirmed
-    const isConfirmedHost = currentParticipant && currentParticipant.role === 'HOST';
+    const isConfirmedHost = currentParticipant && (currentParticipant.role === 'HOST' || currentParticipant.role === 'CO_HOST');
     if (sidebarOpen && !isConfirmedHost) {
       setActiveTab('chat');
     }
@@ -4887,7 +4905,7 @@ const handleWhiteboardToggle = useCallback(() => {
 
 
                 // Check if this participant is currently selected
-                const isSelected = selectedParticipantId === participant._id;
+                const isSelected = selectedParticipantId ? matchesParticipantId(participant, selectedParticipantId) : false;
 
                 const resolvedMuted = isLocalParticipant
                   ? !micEnabled
@@ -5483,12 +5501,17 @@ const handleWhiteboardToggle = useCallback(() => {
               
               // 우선순위 1: 화면 공유 참가자 (화이트보드가 최우선순위)
               if (queueState.screenShareMode && queueState.screenShareParticipant) {
-                const screenShareParticipant = memoizedParticipants.find(p => 
-                  p._id === queueState.screenShareParticipant?._id ||
-                  p.identity === queueState.screenShareParticipant?._id ||
-                  p.backendId === queueState.screenShareParticipant?._id ||
-                  p.user?._id === queueState.screenShareParticipant?.userId ||
-                  p.userId === queueState.screenShareParticipant?.userId
+                const screenShareTargetIds = [
+                  queueState.screenShareParticipant?._id,
+                  queueState.screenShareParticipant?.identity,
+                  queueState.screenShareParticipant?.user?._id,
+                  queueState.screenShareParticipant?.userId,
+                  (queueState.screenShareParticipant as any)?.backendId,
+                  (queueState.screenShareParticipant as any)?.participantId,
+                ].filter(Boolean) as string[];
+
+                const screenShareParticipant = memoizedParticipants.find(p =>
+                  screenShareTargetIds.some(targetId => matchesParticipantId(p, targetId))
                 );
                 if (screenShareParticipant) {
                   mainParticipant = screenShareParticipant;
@@ -5573,9 +5596,9 @@ const handleWhiteboardToggle = useCallback(() => {
                 let mainScreenShareTrack = null;
                 let isParticipantScreenSharing = false;
                 
-                // ✅ FIX: Only show screen share if queue state is active AND track exists
-                // This prevents black screen after refresh or when screen sharing stops
-                const shouldShowScreenShare = queueState.screenShareMode && queueState.screenShareParticipant;
+                // Show screen share when either queue state OR LiveKit says sharing is active.
+                // Queue participant mapping can briefly be null when IDs differ, but the track is still valid.
+                const shouldShowScreenShare = queueState.screenShareMode || liveKitIsScreenSharing || isWhiteboardMode;
 
                 // 중요 수정: 일관된 identity 매핑 사용 - LiveKit identity 형식과 반드시 일치해야 함
                 // LiveKit identity는 currentUser._id || currentUser.id || userId로 설정됨
@@ -5725,32 +5748,31 @@ const handleWhiteboardToggle = useCallback(() => {
                 // CRITICAL FIX: Removed continuous logging - only log when track actually changes
                 // The previous logging was causing console spam and performance issues
 
-                // ✅ FIX: Only show screen share if we have an actual track AND queue state says it's active
-                // This prevents black screen when screen sharing stops or after page refresh
+                // Only render screen share if we actually have a valid screen-share track.
                 const finalIsScreenSharing = Boolean(shouldShowScreenShare && isParticipantScreenSharing && mainScreenShareTrack);
                 
                 return (
                   <MainStageView
+                    key={mainParticipant._id}
                     participantId={mainParticipant._id}
                     name={mainParticipant.displayName || 'Main Stage'}
                     videoTrack={mainVideoTrack}
                     audioTrack={mainAudioTrack}
                     isSpeaking={(mainParticipant.audioLevel || 0) > 0.1}
-                    isHandRaised={mainIsHandRaised} // ✅ FIX: Use combined hand raise status
+                    isHandRaised={mainIsHandRaised}
                     isMuted={resolvedMainMuted}
                     isVideoOff={resolvedMainVideoOff}
-                    isHost={mainParticipant.role === 'HOST' || false}
+                    isHost={mainParticipant.role === 'HOST' || mainParticipant.role === 'CO_HOST' || false}
                     isScreenSharing={finalIsScreenSharing}
                     screenShareTrack={finalIsScreenSharing ? mainScreenShareTrack : null}
-                    isNetworkDisconnected={isNetworkDisconnected} // ✅ Show network issue overlay during grace period
-                    connectionQuality={5} // TODO: Get actual connection quality
+                    isNetworkDisconnected={isNetworkDisconnected}
+                    connectionQuality={5}
                     isLocalParticipant={isMainParticipantLocal}
-                    isRecording={isRecording} // ✅ Pass recording state
+                    isRecording={isRecording}
                     onParticipantClick={(participantId) => {
                       const participant = memoizedParticipants.find(p => p._id === participantId);
                       if (participant) {
                         setSelectedParticipantId(participantId);
-                        // Participant selection only updates the main video display - no navigation needed
                       }
                     }}
                   />
@@ -6103,7 +6125,7 @@ const handleWhiteboardToggle = useCallback(() => {
                   transition: 'all 0.2s ease',
                   color: '#ef4444'
                 }}
-                title="회의 나가기"
+                title="교육  나가기"
               >
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
@@ -6163,8 +6185,8 @@ const handleWhiteboardToggle = useCallback(() => {
               )}
         </div>
 
-                      {/* Only show Active Students tab if user is confirmed meeting host - strict check */}
-                      {isHost && currentParticipant && currentParticipant.role === 'HOST' ? (
+                      {/* Only show Active Students tab if user is confirmed meeting host or co-host */}
+                      {isHost && currentParticipant && (currentParticipant.role === 'HOST' || currentParticipant.role === 'CO_HOST') ? (
                         <div style={{
                           display: 'flex',
                           borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
@@ -6275,8 +6297,8 @@ const handleWhiteboardToggle = useCallback(() => {
               display: 'flex',
               flexDirection: 'column'
             }}>
-            {/* Double check - only show participants list if user is confirmed host - strict check */}
-            {activeTab === 'participants' && isHost && currentParticipant && currentParticipant.role === 'HOST' && (
+            {/* Double check - only show participants list if user is confirmed host or co-host */}
+            {activeTab === 'participants' && isHost && currentParticipant && (currentParticipant.role === 'HOST' || currentParticipant.role === 'CO_HOST') && (
                 <div key="participants-tab" style={{ padding: '16px' }}>
                   {participantsWithHandRaise.map((participant, index) => (
                     <div key={`${participant._id}-${index}`} style={{

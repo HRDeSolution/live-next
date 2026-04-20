@@ -209,7 +209,7 @@ const AdminDashboard: React.FC = () => {
       if (meetingsResult.getMeetings && meetingsResult.getMeetings.meetings) {
         const meetings = meetingsResult.getMeetings.meetings;
         const totalMeetings = meetings.length;
-        const activeMeetings = meetings.filter(m => m.status === 'STARTED' || m.status === 'CREATED').length;
+        const activeMeetings = meetings.filter(m => m.status === 'LIVE' || m.status === 'CREATED').length;
         const scheduledMeetings = meetings.filter(m => m.status === 'SCHEDULED').length;
         const completedMeetings = meetings.filter(m => m.status === 'ENDED').length;
         const totalParticipants = meetings.reduce((sum, m) => sum + (m.participantCount || 0), 0);
@@ -613,7 +613,8 @@ const AdminDashboard: React.FC = () => {
                       className="filter-select"
                     >
                       <option value="ALL">All Status</option>
-                      <option value="ACTIVE">Active</option>
+                      <option value="LIVE">Active</option>
+                      <option value="CREATED">Created</option>
                       <option value="SCHEDULED">Scheduled</option>
                       <option value="ENDED">Ended</option>
                     </select>
@@ -727,7 +728,7 @@ const AdminDashboard: React.FC = () => {
                               >
                                 🔄
                               </button>
-                              {meeting.status === 'ACTIVE' && (
+                              {(meeting.status === 'LIVE' || meeting.status === 'CREATED') && (
                                 <button
                                   className="action-btn end"
                                   onClick={() => handleForceEndMeeting(meeting._id)}
@@ -1121,8 +1122,8 @@ const AdminDashboard: React.FC = () => {
                     color: '#666'
                   }}>
                     <div style={{ fontSize: '48px', marginBottom: '20px' }}>📋</div>
-                    <h3 style={{ margin: '0 0 10px 0' }}>완료된 회의가 없습니다</h3>
-                    <p style={{ margin: 0 }}>아직 완료된 회의가 없습니다.</p>
+                    <h3 style={{ margin: '0 0 10px 0' }}>완료된 교육이 없습니다</h3>
+                    <p style={{ margin: 0 }}>아직 완료된 교육이 없습니다.</p>
                   </div>
                 )}
               </div>

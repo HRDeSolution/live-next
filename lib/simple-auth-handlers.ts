@@ -271,6 +271,14 @@ export async function makeGraphQLRequest(query: string | any, variables: any = {
       throw new Error('JWT_EXPIRED');
     }
     
+    // Handle token verification failures (malformed, invalid signature, etc.)
+    if (firstError.message.includes('Token verification failed') ||
+        firstError.message.includes('jwt malformed') ||
+        firstError.message.includes('invalid signature') ||
+        firstError.message.includes('invalid token')) {
+      throw new Error(`Token verification failed: ${firstError.message}`);
+    }
+    
     // Handle token not exist - DON'T clear tokens automatically, let caller handle
     if (firstError.message === 'TOKEN_NOT_EXIST' || firstError.extensions?.code === 'TOKEN_NOT_EXIST') {
       // DON'T clear tokens here - caller should handle it properly
@@ -511,10 +519,20 @@ export const isAuthenticated = (): boolean => {
   }
   
   try {
-    // Basic JWT token validation
-    const payload = JSON.parse(atob(token.split('.')[1]));
+    const parts = token.split('.');
+    if (parts.length !== 3) {
+      return false;
+    }
+
+    const payload = JSON.parse(atob(parts[1]));
     const now = Math.floor(Date.now() / 1000);
     const isValid = payload.exp > now;
+
+    // Reject PHP JWTs that lack the NestJS `sub` claim
+    if (isValid && !payload.sub) {
+      return false;
+    }
+
     return isValid;
   } catch (error) {
     return false;

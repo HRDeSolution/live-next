@@ -291,7 +291,7 @@ const Dashboard: React.FC = () => {
           await Swal.fire({
             icon: 'success',
             title: '성공',
-            text: '회의가 시작되었습니다! 프리조인 페이지로 이동합니다.',
+            text: '교육이 시작되었습니다! 프리조인 페이지로 이동합니다.',
             confirmButtonText: '확인'
           });
 
@@ -313,7 +313,7 @@ const Dashboard: React.FC = () => {
       await Swal.fire({
         icon: 'success',
         title: '성공',
-        text: '회의가 시작되었습니다! 프리조인 페이지로 이동합니다. (모의 서비스)',
+        text: '교육이 시작되었습니다! 프리조인 페이지로 이동합니다. (모의 서비스)',
         confirmButtonText: '확인'
       });
 
@@ -356,7 +356,7 @@ const Dashboard: React.FC = () => {
           await Swal.fire({
             icon: 'success',
             title: '성공',
-            text: '회의가 종료되었습니다!',
+            text: '교육이 종료되었습니다!',
             confirmButtonText: '확인'
           });
 
@@ -385,7 +385,7 @@ const Dashboard: React.FC = () => {
       await Swal.fire({
         icon: 'success',
         title: '성공',
-        text: '회의가 종료되었습니다!',
+        text: '교육이 종료되었습니다!',
         confirmButtonText: '확인'
       });
 
@@ -395,7 +395,7 @@ const Dashboard: React.FC = () => {
       await Swal.fire({
         icon: 'error',
         title: '오류',
-        text: `회의 종료 중 오류가 발생했습니다: ${errorMessage}`,
+        text: `교육 종료 중 오류가 발생했습니다: ${errorMessage}`,
         confirmButtonText: '확인'
       });
     }
@@ -592,19 +592,19 @@ const Dashboard: React.FC = () => {
                   className={`tab ${activeTab === 'STARTED' ? 'active' : ''}`}
                   onClick={() => setActiveTab('STARTED')}
                 >
-                  시작된 회의
+                  시작된 교육
                 </button>
                 <button
                   className={`tab ${activeTab === 'SCHEDULED' ? 'active' : ''}`}
                   onClick={() => setActiveTab('SCHEDULED')}
                 >
-                  예약된 회의
+                  예약된 교육
                 </button>
                 <button
                   className={`tab ${activeTab === 'ENDED' ? 'active' : ''}`}
                   onClick={() => setActiveTab('ENDED')}
                 >
-                  종료된 회의
+                  종료된 교육
                 </button>
                 <button
                   className={`tab ${activeTab === 'VOD' ? 'active' : ''}`}
@@ -636,15 +636,15 @@ const Dashboard: React.FC = () => {
                 {filteredMeetings.length === 0 ? (
                   <div className="empty-state">
                     <div className="empty-icon">✗</div>
-                    <p>등록된 회의가 없습니다</p>
+                    <p>등록된 교육이 없습니다</p>
                   </div>
                 ) : (
                   <table>
                     <thead>
                       <tr>
                         <th>No.</th>
-                        <th>회의 제목</th>
-                        <th>회의시간</th>
+                        <th>교육 제목</th>
+                        <th>교육시간</th>
                         <th>초대코드</th>
                         <th>비고</th>
                       </tr>

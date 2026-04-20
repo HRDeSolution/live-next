@@ -104,10 +104,9 @@ export default function App({ Component, pageProps }) {
                 }
               }
             } catch (e) {
-              // Only fall back if we don't have an existing token
-              if (!existing) {
-                localStorage.setItem('jwt', data.token);
-              }
+              // SSO exchange failed — do NOT store the raw PHP token in localStorage.
+              // The PHP JWT uses different claim names (user_id/name vs sub/displayName)
+              // and would be rejected as "jwt malformed" by the NestJS AuthGuard.
             }
           }
         }
